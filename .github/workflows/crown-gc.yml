@@ -1,0 +1,123 @@
+name: Crown 256 retained and regenerated upper floors full enwik9
+on:
+  pull_request:
+    paths:
+      - 'contest/crown-regenerated.rs'
+      - 'contest/crown-gc-build.sh'
+      - 'contest/crown-gc-enwik9.sh'
+      - '.github/workflows/crown-gc.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: crown-gc-${{ github.sha }}
+  cancel-in-progress: false
+jobs:
+  encode:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 350
+    env:
+      WIDTH: 26
+      MODE: 17
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          repository: JesseBrown1980/P-NP
+          ref: f4c73fb630c38fc05628be2e6ff7a78643167867
+          path: upstream-pnp
+          persist-credentials: false
+          sparse-checkout: |
+            native/src/prism.rs
+            policy/PRISM_SOURCE_PIN.hbi
+          sparse-checkout-cone-mode: false
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          repository: JesseBrown1980/Quant-anything-0-loss
+          ref: e979ebe114f32c5b6ab9c2325e252c4b8ce28ddd
+          path: upstream-crown
+          persist-credentials: false
+          sparse-checkout: crown-codec/rust/variants/vc65.rs
+          sparse-checkout-cone-mode: false
+      - name: Strict integer Rust 1.81 and Clippy gate
+        run: |
+          set -euo pipefail
+          mkdir -p work evidence
+          rustup toolchain install 1.81.0 --profile minimal --component clippy
+          bash contest/crown-gc-build.sh
+          test "$(grep -c '^INTEGER_CRATE_PASS|' evidence/INTEGER.hbp)" -eq 3
+          git rev-parse HEAD > evidence/HEAD
+          sha256sum contest/crown-regenerated.rs contest/crown-gc-build.sh contest/crown-gc-enwik9.sh work/crown-integer.rs upstream-pnp/native/src/prism.rs rust/src/main.rs contest/fnl-stream.rs > evidence/SOURCE.sha256
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: 46348594785
+          name: authenticated-enwik9
+          path: source
+      - name: Multi-gulp smoke and full continuous enwik9 with deterministic garbage collection
+        run: bash contest/crown-gc-enwik9.sh encode
+      - uses: actions/upload-artifact@v4
+        with:
+          name: enwik9-gc-256-archive
+          path: |
+            work/archive.fnl
+            evidence/
+          compression-level: 0
+          retention-days: 7
+          if-no-files-found: error
+  decode:
+    needs: encode
+    runs-on: ubuntu-24.04
+    timeout-minutes: 350
+    env:
+      WIDTH: 26
+      MODE: 17
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          repository: JesseBrown1980/P-NP
+          ref: f4c73fb630c38fc05628be2e6ff7a78643167867
+          path: upstream-pnp
+          persist-credentials: false
+          sparse-checkout: |
+            native/src/prism.rs
+            policy/PRISM_SOURCE_PIN.hbi
+          sparse-checkout-cone-mode: false
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          repository: JesseBrown1980/Quant-anything-0-loss
+          ref: e979ebe114f32c5b6ab9c2325e252c4b8ce28ddd
+          path: upstream-crown
+          persist-credentials: false
+          sparse-checkout: crown-codec/rust/variants/vc65.rs
+          sparse-checkout-cone-mode: false
+      - name: Strict integer Rust 1.81 and Clippy gate
+        run: |
+          set -euo pipefail
+          mkdir -p work evidence
+          rustup toolchain install 1.81.0 --profile minimal --component clippy
+          bash contest/crown-gc-build.sh
+          test "$(grep -c '^INTEGER_CRATE_PASS|' evidence/INTEGER.hbp)" -eq 3
+          git rev-parse HEAD > evidence/HEAD
+          sha256sum contest/crown-regenerated.rs contest/crown-gc-build.sh contest/crown-gc-enwik9.sh work/crown-integer.rs upstream-pnp/native/src/prism.rs rust/src/main.rs contest/fnl-stream.rs > evidence/SOURCE.sha256
+      - uses: actions/download-artifact@v4
+        with:
+          name: enwik9-gc-256-archive
+          path: incoming
+      - name: Rebuild upper tables during independent source-free decoding
+        run: |
+          set -euo pipefail
+          test ! -e source
+          bash contest/crown-gc-enwik9.sh decode
+          test "$(grep -c '^GC_FULL_PASS|' evidence/RESULT.hbp)" -eq 1
+      - uses: actions/upload-artifact@v4
+        with:
+          name: enwik9-gc-256-verified
+          path: evidence/
+          if-no-files-found: error
