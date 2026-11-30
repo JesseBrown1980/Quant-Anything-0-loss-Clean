@@ -75,16 +75,22 @@ else
     work/fnl-stream unpack work/current work/back
     n=$(cat work/back/size)
     test "$n" -eq "$(field input_bytes)"
-    choice=$(field choice)
-    test "$(cat work/back/mode)" = "sq$w-$choice"
+    mode=$(cat work/back/mode)
+    choice=${mode#sq$w-}
+    case "$choice" in 00|01|10|11) ;; *) exit 1;; esac
+    test "$mode" = "sq$w-$choice"
+    test "$choice" = "$(field choice)"
+    glyphs=$(((8*n+w-1)/w))
+    plen=$(((glyphs*(w-2)+7)/8)); qlen=$(((glyphs*2+7)/8))
+    test "$plen" -eq "$(field parent_raw)"; test "$qlen" -eq "$(field selector_raw)"
     if [ "$choice" != 00 ]; then
       xz -dc work/back/2 > work/key.raw
     fi
     if [[ "$choice" = 1* ]]; then
-      work/quant dec work/key.raw 2 work/back/0 "$(field parent_raw)" work/parent.raw
+      work/quant dec work/key.raw 2 work/back/0 "$plen" work/parent.raw
     else cp work/back/0 work/parent.raw; fi
     if [[ "$choice" = *1 ]]; then
-      work/quant dec work/key.raw 2 work/back/1 "$(field selector_raw)" work/selector.raw
+      work/quant dec work/key.raw 2 work/back/1 "$qlen" work/selector.raw
     else cp work/back/1 work/selector.raw; fi
     work/stacked-quant join "$w" "$n" work/parent.raw work/selector.raw work/next
     test "$(size work/next)" -eq "$n"
