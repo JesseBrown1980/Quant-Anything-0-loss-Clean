@@ -1,0 +1,46 @@
+name: Recovered original Quant source integrity and native Stage2
+on:
+  pull_request:
+    paths:
+      - 'research/original-quants/**'
+      - '.github/workflows/original-quant-source-audit.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  native-stage2:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Check preserved source bytes and run original native contract
+        run: |
+          set -euo pipefail
+          count=0
+          for ledger in research/original-quants/SOURCE-PINS.hbp research/original-quants/RECOVERY2.hbp; do
+            while IFS='|' read -ra fields; do
+              [ "${fields[0]}" = SOURCE ] || continue
+              blob=; path=
+              for f in "${fields[@]}"; do
+                case "$f" in
+                  blob=*) blob=${f#blob=} ;;
+                  copy=*) path=${f#copy=} ;;
+                esac
+              done
+              test -n "$blob" && test -n "$path"
+              test "$(git hash-object "$path")" = "$blob"
+              count=$((count+1))
+            done < "$ledger"
+          done
+          test "$count" -eq 18
+          echo "ORIGINAL_SOURCE_BLOBS_PASS|files=$count"
+          rustup toolchain install 1.81.0 --profile minimal --component clippy
+          mkdir -p work
+          cp research/original-quants/recovered/qprism_cube_host8.rs.reference.txt work/stage2.rs
+          rustup run 1.81.0 clippy-driver --test --edition=2021 -O -F unsafe_code -F clippy::float_arithmetic -F clippy::float_cmp -F clippy::cast_precision_loss work/stage2.rs -o work/stage2
+          rustc +1.81.0 --test --edition=2021 -O --emit=llvm-ir work/stage2.rs -o work/stage2.ll
+          if grep -En ' = (fneg|fadd|fsub|fmul|fdiv|frem|fcmp|fptosi|fptoui|sitofp|uitofp|fpext|fptrunc) ' work/stage2.ll; then exit 1; fi
+          work/stage2
+          echo 'ORIGINAL_STAGE2_PASS|scope=HOST8_CONTRACT_AND_EXACT_REBASE|raw_body_inverse=NOT_CLAIMED|runtime=RUST_1_81'
