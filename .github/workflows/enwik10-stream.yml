@@ -1,0 +1,91 @@
+name: Authentic enwik10 prefix streaming contest
+on:
+  pull_request:
+    paths:
+      - 'contest/**'
+      - '.github/workflows/enwik10-stream.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  prefix:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    strategy:
+      fail-fast: false
+      max-parallel: 7
+      matrix:
+        arm: [quant_rooms, quant_stream, crown, gzip, bzip2, xz, zstd]
+    env:
+      ARM: ${{ matrix.arm }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        if: matrix.arm == 'crown'
+        with:
+          repository: JesseBrown1980/Quant-anything-0-loss
+          ref: e979ebe114f32c5b6ab9c2325e252c4b8ce28ddd
+          path: upstream-crown
+          persist-credentials: false
+          sparse-checkout: crown-codec/rust/variants/vc65.rs
+          sparse-checkout-cone-mode: false
+      - name: Build exact pinned originals
+        run: |
+          set -euo pipefail
+          rustup toolchain install 1.81.0 --profile minimal
+          bash contest/enwik10-build.sh "$ARM"
+          git rev-parse HEAD > evidence/HEAD
+          sha256sum contest/*.rs contest/*.sh rust/src/main.rs master-key/masterkey.xz > evidence/SOURCE.sha256
+      - name: Reconstruct authentic 95823079 byte prefix, verify source, encode and decode archive
+        run: |
+          set -euo pipefail
+          rooms=example/enwik10-first-rooms/enwik10-first-14000.rooms
+          stubs=example/enwik10-first-rooms/enwik10-first-14000.stubs
+          grep '  example/enwik10-first-rooms/' SHA256SUMS | sha256sum -c -
+          work/stubcheck "$rooms" "$stubs"
+          xz -dc master-key/masterkey.xz > work/prefix-key
+          work/quant unpack work/prefix-key 2 "$rooms" work/enwik10-prefix
+          rm work/prefix-key
+          bash contest/enwik10-run.sh work/enwik10-prefix "$ARM" prefix | tee evidence/RESULT.hbp
+          grep '^ENWIK10_RESULT|' evidence/RESULT.hbp
+          (cd evidence && sha256sum HEAD SOURCE.sha256 RESULT.hbp encode.time decode.time > CHECKSUMS)
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: enwik10-prefix-${{ matrix.arm }}
+          path: evidence/
+          if-no-files-found: error
+  fan-in:
+    needs: prefix
+    if: always()
+    runs-on: ubuntu-24.04
+    env:
+      STATUS: ${{ needs.prefix.result }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: enwik10-prefix-*
+          path: receipts
+      - name: Seal verified prefix results
+        run: |
+          set -euo pipefail
+          test "$STATUS" = success
+          mkdir -p sealed
+          for arm in quant_rooms quant_stream crown gzip bzip2 xz zstd; do
+            d="receipts/enwik10-prefix-$arm"
+            (cd "$d" && sha256sum -c CHECKSUMS)
+            grep "^ENWIK10_RESULT|scope=prefix|arm=$arm|source_bytes=95823079|source_sha256=65775c95ba220e9cc45bf6f2e80ce2ab738a78e1bb89ed9dbfa29f8a5980835b|.*|restore=EXACT$" "$d/RESULT.hbp" >> sealed/RESULTS.hbp
+            cat "$d/HEAD" >> sealed/HEADS
+          done
+          test "$(wc -l < sealed/RESULTS.hbp)" -eq 7
+          test "$(sort -u sealed/HEADS | wc -l)" -eq 1
+          cat sealed/RESULTS.hbp
+          echo 'ENWIK10_PREFIX_PASS|bytes=95823079|arms=7|full_10GB=NOT_RUN'
+          (cd sealed && sha256sum RESULTS.hbp HEADS > SHA256SUMS)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: enwik10-prefix-sealed
+          path: sealed/
+          if-no-files-found: error
