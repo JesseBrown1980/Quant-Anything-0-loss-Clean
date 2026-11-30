@@ -1,0 +1,119 @@
+name: Full enwik9 GGUF original Quant freeze and play
+on:
+  pull_request:
+    paths:
+      - 'contest/enwik9-rime-gguf.rs'
+      - '.github/workflows/enwik9-gguf-quant-play.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  freeze:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: 46348594785
+          name: authenticated-enwik9
+          path: source
+      - name: Authenticate full source and build native tools
+        run: |
+          set -euo pipefail
+          mkdir -p work release evidence
+          unzip -p source/enwik9.zip enwik9 > work/body
+          rm -rf source
+          test "$(wc -c < work/body)" -eq 1000000000
+          echo '159b85351e5f76e60cbe32e04c677847a9ecba3adc79addab6f4c6c7aa3744bc  work/body' | sha256sum -c -
+          test "$(git hash-object rust/src/main.rs)" = c836e8f0fc478d641c9fee00f38b5be6d5ba20c4
+          grep '  master-key/masterkey.xz$' SHA256SUMS | sha256sum -c -
+          rustup toolchain install 1.81.0 --profile minimal --component clippy
+          cp rust/src/main.rs release/quant.rs
+          cp contest/enwik9-rime-gguf.rs release/player.rs
+          cp master-key/masterkey.xz release/key.xz
+          for s in quant player; do
+            rustup run 1.81.0 clippy-driver --edition=2021 -O -F unsafe_code -F clippy::float_arithmetic -F clippy::float_cmp -F clippy::cast_precision_loss "release/$s.rs" -o "work/$s"
+            rustc +1.81.0 --edition=2021 -O --emit=llvm-ir "release/$s.rs" -o "work/$s.ll"
+          done
+          if grep -En ' = (fneg|fadd|fsub|fmul|fdiv|frem|fcmp|fptosi|fptoui|sitofp|uitofp|fpext|fptrunc) ' work/*.ll; then exit 1; fi
+          work/player check
+          xz -dc release/key.xz > work/key.raw
+      - name: Create full GGUF, freeze bounded Rime rooms, Quant the frozen pieces
+        run: |
+          set -euo pipefail
+          /usr/bin/time -f 'GGUF_CREATE|seconds=%e|rss_kb=%M' work/player gguf work/body work/body.gguf 1000000000
+          sha256sum work/body.gguf | cut -d' ' -f1 > release/GGUF.sha256
+          echo 159b85351e5f76e60cbe32e04c677847a9ecba3adc79addab6f4c6c7aa3744bc > release/SOURCE.sha256
+          echo "GGUF_SOURCE|bytes=$(wc -c < work/body.gguf)|sha256=$(cat release/GGUF.sha256)|type=I8|slice_width=27|source_order=EXACT" | tee evidence/GGUF.hbp
+          /usr/bin/time -f 'FREEZE_TIME|seconds=%e|rss_kb=%M' work/player freeze work/body.gguf work/frozen 1000000000 | tee evidence/FREEZE.hbp
+          rm work/body.gguf
+          sha256sum work/frozen | cut -d' ' -f1 > release/FROZEN.sha256
+          /usr/bin/time -f 'QUANT_TIME|seconds=%e|rss_kb=%M' work/quant pack work/key.raw 2 work/frozen release/frozen.rooms work/frozen.stubs | tee evidence/QUANT.hbp
+          test "$(( $(wc -c < release/frozen.rooms) % 3200 ))" -eq 0
+          /usr/bin/time -f 'DIRECT_TIME|seconds=%e|rss_kb=%M' work/quant pack work/key.raw 2 work/body work/direct.rooms work/direct.stubs | tee evidence/DIRECT.hbp
+          echo "DIRECT_CONTROL|room_bytes=$(wc -c < work/direct.rooms)|stub_bytes=$(wc -c < work/direct.stubs)" | tee -a evidence/DIRECT.hbp
+          echo "FROZEN_CONTROL|frozen_bytes=$(wc -c < work/frozen)|room_bytes=$(wc -c < release/frozen.rooms)|stub_bytes=$(wc -c < work/frozen.stubs)|stubs_required=NO" | tee -a evidence/QUANT.hbp
+          rm -rf work
+          (cd release && sha256sum frozen.rooms key.xz quant.rs player.rs GGUF.sha256 SOURCE.sha256 FROZEN.sha256 > SHA256SUMS)
+          total=0
+          for f in release/*; do total=$((total+$(wc -c < "$f"))); done
+          echo "ENWIK9_GGUF_QUANT_PACKAGE|source_bytes=1000000000|package_bytes=$total|bpc_exact=$((total*8))/1000000000|original_gguf_included=NO|compiler_external=YES|crown=NOT_USED" | tee evidence/PAID.hbp
+      - uses: actions/upload-artifact@v4
+        with:
+          name: enwik9-gguf-quant-play-only
+          path: release/
+          compression-level: 0
+          retention-days: 90
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        with:
+          name: enwik9-gguf-quant-preparation
+          path: evidence/
+          if-no-files-found: error
+  play:
+    needs: freeze
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: enwik9-gguf-quant-play-only
+          path: release
+      - name: Isolated playback of all 1GB without original source or GGUF
+        run: |
+          set -euo pipefail
+          cd release
+          test "$(find . -maxdepth 1 -type f | wc -l)" -eq 8
+          sha256sum -c SHA256SUMS
+          rustup toolchain install 1.81.0 --profile minimal --component clippy
+          for s in quant player; do
+            rustup run 1.81.0 clippy-driver --edition=2021 -O -F unsafe_code -F clippy::float_arithmetic -F clippy::float_cmp -F clippy::cast_precision_loss "$s.rs" -o "$s"
+            rustc +1.81.0 --edition=2021 -O --emit=llvm-ir "$s.rs" -o "$s.ll"
+          done
+          if grep -En ' = (fneg|fadd|fsub|fmul|fdiv|frem|fcmp|fptosi|fptoui|sitofp|uitofp|fpext|fptrunc) ' *.ll; then exit 1; fi
+          ./player check
+          xz -dc key.xz > key.raw
+          /usr/bin/time -f 'UNQUANT_TIME|seconds=%e|rss_kb=%M' ./quant unpack key.raw 2 frozen.rooms frozen | tee UNQUANT.hbp
+          rm key.raw
+          echo "$(cat FROZEN.sha256)  frozen" | sha256sum -c -
+          /usr/bin/time -f 'PLAY_TIME|seconds=%e|rss_kb=%M' ./player play frozen restored.gguf restored.enwik9 1000000000 | tee PLAY.hbp
+          rm frozen
+          echo "$(cat GGUF.sha256)  restored.gguf" | sha256sum -c -
+          echo "$(cat SOURCE.sha256)  restored.enwik9" | sha256sum -c -
+          test "$(wc -c < restored.enwik9)" -eq 1000000000
+          echo "ENWIK9_GGUF_QUANT_PLAY_PASS|source_bytes=1000000000|gguf_bytes=$(wc -c < restored.gguf)|source_sha256=$(cat SOURCE.sha256)|gguf_sha256=$(cat GGUF.sha256)|restore=EXACT|original_source_present=NO|crown=NOT_USED" | tee RESULT.hbp
+          rm restored.gguf restored.enwik9
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: enwik9-gguf-quant-play-verified
+          path: |
+            release/UNQUANT.hbp
+            release/PLAY.hbp
+            release/RESULT.hbp
+          if-no-files-found: warn
