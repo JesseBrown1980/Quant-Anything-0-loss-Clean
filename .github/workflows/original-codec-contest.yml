@@ -61,7 +61,8 @@ jobs:
           rustc +1.81.0 --edition=2021 -O contest/corpus.rs -o work/corpus
           rustc +1.81.0 --edition=2021 -O contest/funnel.rs -o work/funnel
           CROWN_SOURCE="$PWD/upstream-crown/crown-codec/rust/variants/vc65.rs" rustc +1.81.0 --edition=2021 -O contest/crown_original_wrapper.rs -o work/crown
-          cargo +1.81.0 build --release --locked --offline --manifest-path rust/Cargo.toml
+          mkdir -p rust/target/release
+          rustc +1.81.0 --edition=2021 -O rust/src/main.rs -o rust/target/release/asolaria_codex
           cargo +1.81.0 test --release --locked --offline --manifest-path upstream-pnp/native/Cargo.toml --lib --no-run
       - name: Same source bytes, original codecs and full accounting
         shell: bash
