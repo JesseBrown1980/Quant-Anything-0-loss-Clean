@@ -1,0 +1,127 @@
+name: Crown capture once and reuse frozen floor states
+on:
+  pull_request:
+    paths:
+      - 'contest/crown-freeze.rs'
+      - 'contest/crown-freeze-build.sh'
+      - '.github/workflows/crown-freeze.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: crown-capture-once-${{ github.sha }}
+  cancel-in-progress: false
+jobs:
+  capture:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 350
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          repository: JesseBrown1980/P-NP
+          ref: f4c73fb630c38fc05628be2e6ff7a78643167867
+          path: upstream-pnp
+          persist-credentials: false
+          sparse-checkout: |
+            native/src/prism.rs
+            policy/PRISM_SOURCE_PIN.hbi
+          sparse-checkout-cone-mode: false
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          repository: JesseBrown1980/Quant-anything-0-loss
+          ref: e979ebe114f32c5b6ab9c2325e252c4b8ce28ddd
+          path: upstream-crown
+          persist-credentials: false
+          sparse-checkout: crown-codec/rust/variants/vc65.rs
+          sparse-checkout-cone-mode: false
+      - name: Strict integer build
+        run: |
+          set -euo pipefail
+          rustup toolchain install 1.81.0 --profile minimal --component clippy
+          bash contest/crown-freeze-build.sh
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: 46348594785
+          name: enwik9-crown-archive-11
+          path: incoming
+      - name: Recover exact original correction states in one playback only
+        run: |
+          set -euo pipefail
+          mkdir -p frozen
+          test "$(wc -c < incoming/work/archive.fnl)" -eq 169898306
+          echo '38995b862fcd79f2af3a3665d7e6cf3806dc508ceb73ff7ff40bb87430d5e7e7  incoming/work/archive.fnl' | sha256sum -c -
+          work/fnl-stream unpack incoming/work/archive.fnl work/back
+          test "$(cat work/back/mode)" = enwik9-b26-m11
+          test "$(cat work/back/size)" -eq 1000000000
+          export CROWN_FREEZE="$PWD/frozen/CROWN.cfr"
+          start=$(date +%s%N)
+          work/crown-calibrated decode work/back/0 work/restored 11 | tee frozen/REPLAY.hbp
+          end=$(date +%s%N)
+          printf 'elapsed_ns=%s\n' "$((end-start))" > frozen/REPLAY.time
+          test "$(wc -c < work/restored)" -eq 1000000000
+          echo '159b85351e5f76e60cbe32e04c677847a9ecba3adc79addab6f4c6c7aa3744bc  work/restored' | sha256sum -c -
+          test "$(wc -c < frozen/CROWN.cfr)" -eq 179212
+          grep '^CROWN_FREEZE|' frozen/REPLAY.hbp
+          cp evidence/INTEGER.hbp frozen/
+          cp evidence/INTEGER_SOURCE.sha256 frozen/
+          git rev-parse HEAD > frozen/HEAD
+          rm work/restored
+          (cd frozen && sha256sum CROWN.cfr REPLAY.hbp REPLAY.time INTEGER.hbp INTEGER_SOURCE.sha256 HEAD > SHA256SUMS)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: frozen-crown-enwik9-reusable
+          path: frozen/
+          retention-days: 90
+          if-no-files-found: error
+  quant-frozen:
+    needs: capture
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: frozen-crown-enwik9-reusable
+          path: frozen
+      - name: Quant down and play back only reusable captured correction states
+        run: |
+          set -euo pipefail
+          rustup toolchain install 1.81.0 --profile minimal --component clippy
+          mkdir -p work evidence
+          rustup run 1.81.0 clippy-driver --edition=2021 -O -D unknown_lints -F unsafe_code -F clippy::float_arithmetic -F clippy::float_cmp -F clippy::cast_precision_loss contest/crown-frozen-quant.rs -o work/frozen-quant
+          rustc +1.81.0 --edition=2021 -O --emit=llvm-ir contest/crown-frozen-quant.rs -o work/frozen-quant.ll
+          if grep -En ' = (fneg|fadd|fsub|fmul|fdiv|frem|fcmp|fptosi|fptoui|sitofp|uitofp|fpext|fptrunc) ' work/frozen-quant.ll; then exit 1; fi
+          (cd frozen && sha256sum -c SHA256SUMS)
+          original=$(sha256sum frozen/CROWN.cfr | cut -d' ' -f1)
+          n=$(wc -c < frozen/CROWN.cfr)
+          start=$(date +%s%N)
+          work/frozen-quant quant frozen/CROWN.cfr evidence/CROWN-256.cfq | tee evidence/QUANT.hbp
+          rm frozen/CROWN.cfr
+          work/frozen-quant play evidence/CROWN-256.cfq work/restored.cfr | tee evidence/PLAY.hbp
+          end=$(date +%s%N)
+          echo "$original  work/restored.cfr" | sha256sum -c -
+          test "$(wc -c < work/restored.cfr)" -eq "$n"
+          test "$(grep -c '^FROZEN_RUNG|' evidence/QUANT.hbp)" -eq 3
+          test "$(grep -c '^FROZEN_PLAY|' evidence/PLAY.hbp)" -eq 3
+          m=$(wc -c < evidence/CROWN-256.cfq)
+          echo "FROZEN_QUANT_PASS|original_state_bytes=$n|paid_256_codex_bytes=$m|saved=$((n-m))|elapsed_ns=$((end-start))|source_state_sha256=$original|restore=EXACT|source_reencode=0" | tee evidence/RESULT.hbp
+          printf 'HBPHEADER|schema=crown.frozen.quant.v1\n' > evidence/FROZEN.hbp
+          cat evidence/QUANT.hbp evidence/PLAY.hbp evidence/RESULT.hbp >> evidence/FROZEN.hbp
+          sha=$(sha256sum evidence/FROZEN.hbp | cut -d' ' -f1)
+          printf 'HBI|id=crown-frozen|offset=0|len=%s|sha=%s\n' "$(wc -c < evidence/FROZEN.hbp)" "$sha" > evidence/FROZEN.hbi
+          hbi=$(sha256sum evidence/FROZEN.hbi | cut -d' ' -f1)
+          chain=$(printf '%s|%s' "$sha" "$hbi" | sha256sum | cut -d' ' -f1)
+          printf 'FROZEN_ANCHOR|sha=%s|sh=%s|hbi_sha=%s|hash=%s\n' "$sha" "${sha:0:16}" "$hbi" "$chain" | tee evidence/FROZEN.anchor
+          (cd evidence && sha256sum *.hbp *.hbi *.anchor CROWN-256.cfq > SHA256SUMS)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: frozen-crown-quant-verified
+          path: evidence/
+          if-no-files-found: error
