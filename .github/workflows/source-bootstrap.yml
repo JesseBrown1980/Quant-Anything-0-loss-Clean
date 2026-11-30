@@ -1,0 +1,98 @@
+name: Bootstrap full source restoration materials
+on:
+  pull_request:
+    paths:
+      - 'contest/source-bootstrap.rs'
+      - 'contest/source-bootstrap-restore.sh'
+      - '.github/workflows/source-bootstrap.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  prepare:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          repository: JesseBrown1980/P-NP
+          ref: f4c73fb630c38fc05628be2e6ff7a78643167867
+          path: upstream-pnp
+          persist-credentials: false
+          sparse-checkout: |
+            native/src/prism.rs
+            policy/PRISM_SOURCE_PIN.hbi
+          sparse-checkout-cone-mode: false
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          repository: JesseBrown1980/Quant-anything-0-loss
+          ref: e979ebe114f32c5b6ab9c2325e252c4b8ce28ddd
+          path: upstream-crown
+          persist-credentials: false
+          sparse-checkout: crown-codec/rust/variants/vc65.rs
+          sparse-checkout-cone-mode: false
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: 46348594785
+          name: enwik9-crown-archive-11
+          path: incoming
+      - name: Build and compress only the actual restoration dependencies
+        run: |
+          set -euo pipefail
+          mkdir -p work evidence release
+          rustup toolchain install 1.81.0 --profile minimal --component clippy
+          bash contest/crown-integer-build.sh
+          rustup run 1.81.0 clippy-driver --edition=2021 -O -D unknown_lints -F unsafe_code -F clippy::float_arithmetic -F clippy::float_cmp -F clippy::cast_precision_loss contest/source-bootstrap.rs -o work/bootstrap
+          rustc +1.81.0 --edition=2021 -O --emit=llvm-ir contest/source-bootstrap.rs -o work/bootstrap.ll
+          if grep -En ' = (fneg|fadd|fsub|fmul|fdiv|frem|fcmp|fptosi|fptoui|sitofp|uitofp|fpext|fptrunc) ' work/bootstrap.ll; then exit 1; fi
+          work/bootstrap check
+          echo '38995b862fcd79f2af3a3665d7e6cf3806dc508ceb73ff7ff40bb87430d5e7e7  incoming/work/archive.fnl' | sha256sum -c -
+          files=(incoming/work/archive.fnl work/crown-integer.rs contest/crown-calibrated.rs upstream-pnp/native/src/prism.rs upstream-pnp/policy/PRISM_SOURCE_PIN.hbi contest/fnl-stream.rs)
+          work/bootstrap pack release/source.blz "${files[@]}" | tee evidence/PARTS.hbp
+          cp contest/source-bootstrap.rs release/bootstrap.rs
+          cp contest/source-bootstrap-restore.sh release/restore.sh
+          (cd release && sha256sum source.blz bootstrap.rs restore.sh > SHA256SUMS)
+          raw=0
+          for f in "${files[@]}"; do raw=$((raw+$(wc -c < "$f"))); done
+          bytes=$(wc -c < release/source.blz)
+          total=0
+          for f in release/*; do total=$((total+$(wc -c < "$f"))); done
+          echo "BOOTSTRAP_PREP|original_material_bytes=$raw|bundle_bytes=$bytes|complete_package_bytes=$total|bpc_exact=$((8*total))/1000000000|source_reencode=0|state_snapshot_required=NO|compiler_cost=EXTERNAL_PREREQUISITE" | tee evidence/RESULT.hbp
+      - uses: actions/upload-artifact@v4
+        with:
+          name: full-source-bootstrap-package
+          path: release/
+          compression-level: 0
+          retention-days: 90
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        with:
+          name: full-source-bootstrap-preparation
+          path: evidence/
+          if-no-files-found: error
+  isolated-tools:
+    needs: prepare
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: full-source-bootstrap-package
+          path: release
+      - name: Open compressed tools on fresh host without original repo or source
+        run: |
+          set -euo pipefail
+          test "$(find release -maxdepth 1 -type f | wc -l)" -eq 4
+          rustup toolchain install 1.81.0 --profile minimal --component clippy
+          bash release/restore.sh check | tee tools.hbp
+          grep '^BOOTSTRAP_TOOLS_PASS|' tools.hbp
+      - uses: actions/upload-artifact@v4
+        with:
+          name: full-source-bootstrap-tools-verified
+          path: tools.hbp
+          if-no-files-found: error
