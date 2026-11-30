@@ -1,0 +1,100 @@
+name: Original Quant frozen Kimi star play only
+on:
+  pull_request:
+    paths:
+      - 'contest/kimi-play.rs'
+      - '.github/workflows/kimi-play-only.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  prepare:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          repository: JesseBrown1980/ASOLARIA-UNIVERSE-SIMULATOR-with-gravity-light-time-space-color-rime-winding-drills
+          ref: 3f9f42dab6247c40b30921b253e3f73c9e942ca5
+          path: seed-source
+          sparse-checkout: |
+            key/KIMI-K3-STAR.txt
+            gguf/stars/KIMI-K3-STAR-256.gguf.sha256
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+      - name: Quant the original frozen piece, not the played GGUF
+        run: |
+          set -euo pipefail
+          mkdir -p work release evidence
+          test "$(git hash-object rust/src/main.rs)" = c836e8f0fc478d641c9fee00f38b5be6d5ba20c4
+          test "$(git hash-object seed-source/key/KIMI-K3-STAR.txt)" = f0cce3657748e17902a9302366537a5e139779bd
+          test "$(wc -c < seed-source/key/KIMI-K3-STAR.txt)" -eq 3110
+          grep '  master-key/masterkey.xz$' SHA256SUMS | sha256sum -c -
+          rustup toolchain install 1.81.0 --profile minimal --component clippy
+          rustc +1.81.0 --edition=2021 -O -F unsafe-code rust/src/main.rs -o work/quant
+          xz -dc master-key/masterkey.xz > work/key.raw
+          work/quant pack work/key.raw 2 seed-source/key/KIMI-K3-STAR.txt release/frozen.rooms work/stubs | tee evidence/FREEZE.hbp
+          test "$(wc -c < release/frozen.rooms)" -eq 3200
+          cp master-key/masterkey.xz release/key.xz
+          cp rust/src/main.rs release/quant.rs
+          cp contest/kimi-play.rs release/play.rs
+          sha256sum seed-source/key/KIMI-K3-STAR.txt | cut -d' ' -f1 > release/seed.sha256
+          cp seed-source/gguf/stars/KIMI-K3-STAR-256.gguf.sha256 release/EXPECTED.sha256
+          (cd release && sha256sum frozen.rooms key.xz quant.rs play.rs seed.sha256 EXPECTED.sha256 > SHA256SUMS)
+          total=0
+          for f in release/*; do total=$((total+$(wc -c < "$f"))); done
+          echo "PLAY_PACKAGE|frozen_room_bytes=3200|shared_key_bytes=$(wc -c < release/key.xz)|paid_package_bytes=$total|bpc_exact=$((total*8))/202115456|stubs_required=NO|expanded_gguf_included=NO" | tee evidence/PAID.hbp
+      - uses: actions/upload-artifact@v4
+        with:
+          name: kimi-quant-play-only
+          path: release/
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        with:
+          name: kimi-play-preparation
+          path: evidence/
+          if-no-files-found: error
+  play:
+    needs: prepare
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: kimi-quant-play-only
+          path: release
+      - name: Independently unquant and play without original seed or GGUF
+        run: |
+          set -euo pipefail
+          cd release
+          sha256sum -c SHA256SUMS
+          test "$(find . -maxdepth 1 -type f | wc -l)" -eq 7
+          test ! -e KIMI-K3-STAR-256.gguf
+          rustup toolchain install 1.81.0 --profile minimal --component clippy
+          for s in quant play; do
+            rustup run 1.81.0 clippy-driver --edition=2021 -O -F unsafe_code -F clippy::float_arithmetic -F clippy::float_cmp -F clippy::cast_precision_loss "$s.rs" -o "$s"
+            rustc +1.81.0 --edition=2021 -O --emit=llvm-ir "$s.rs" -o "$s.ll"
+          done
+          if grep -En ' = (fneg|fadd|fsub|fmul|fdiv|frem|fcmp|fptosi|fptoui|sitofp|uitofp|fpext|fptrunc) ' *.ll; then exit 1; fi
+          xz -dc key.xz > key.raw
+          ./quant unpack key.raw 2 frozen.rooms seed.txt
+          echo "$(cat seed.sha256)  seed.txt" | sha256sum -c -
+          rm key.raw
+          /usr/bin/time -f 'PLAY_TIME|seconds=%e|rss_kb=%M' ./play seed.txt KIMI-K3-STAR-256.gguf | tee PLAY.hbp
+          rm seed.txt
+          test "$(wc -c < KIMI-K3-STAR-256.gguf)" -eq 202115456
+          sha256sum KIMI-K3-STAR-256.gguf | tee ACTUAL.sha256
+          sha256sum -c EXPECTED.sha256
+          echo 'QUANT_PLAY_PASS|output_bytes=202115456|frozen_room_bytes=3200|restore=EXACT|original_seed_present=NO|original_gguf_present=NO|scope=GENERATED_STAR_NOT_ARBITRARY_CORPUS' | tee RESULT.hbp
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: kimi-play-verification
+          path: |
+            release/PLAY.hbp
+            release/ACTUAL.sha256
+            release/RESULT.hbp
+          if-no-files-found: warn
