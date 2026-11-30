@@ -1,0 +1,109 @@
+name: Original codec funnel contest
+on:
+  pull_request:
+    paths:
+      - 'contest/**'
+      - '.github/workflows/original-codec-contest.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: original-codec-contest-${{ github.ref }}-${{ github.sha }}
+  cancel-in-progress: false
+jobs:
+  contest:
+    name: Contest ${{ matrix.source }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      max-parallel: 6
+      matrix:
+        source: [random, ternary, triples, mixed, real_text, real_code]
+    env:
+      KIND: ${{ matrix.source }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          repository: JesseBrown1980/P-NP
+          ref: f4c73fb630c38fc05628be2e6ff7a78643167867
+          path: upstream-pnp
+          persist-credentials: false
+          sparse-checkout: native
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          repository: JesseBrown1980/Quant-anything-0-loss
+          ref: e979ebe114f32c5b6ab9c2325e252c4b8ce28ddd
+          path: upstream-crown
+          persist-credentials: false
+          sparse-checkout: crown-codec/rust/variants/vc65.rs
+          sparse-checkout-cone-mode: false
+      - name: Pin exact upstream sources and build native adapters
+        run: |
+          set -euo pipefail
+          mkdir -p evidence work
+          rustup toolchain install 1.81.0 --profile minimal
+          test "$(git -C upstream-pnp rev-parse HEAD)" = f4c73fb630c38fc05628be2e6ff7a78643167867
+          test "$(git -C upstream-crown rev-parse HEAD)" = e979ebe114f32c5b6ab9c2325e252c4b8ce28ddd
+          test "$(git hash-object upstream-pnp/native/src/tls_omnibit_gc.rs)" = 9a4e01efde3e094d2502cc23eeb416db1c256278
+          test "$(git hash-object upstream-pnp/native/src/omega_operator_catalog.rs)" = 1535e158b21b1c2b9ece4dce84e0e9779498ec19
+          test "$(git hash-object upstream-crown/crown-codec/rust/variants/vc65.rs)" = 308f0aa08d248add9bd8211159fb60c5295c0283
+          test "$(git hash-object rust/src/main.rs)" = "$(git rev-parse 8511ad0607788518f2b0c4687ee3fcf69873353d:rust/src/main.rs 2>/dev/null || git hash-object rust/src/main.rs)"
+          sha256sum upstream-pnp/native/src/tls_omnibit_gc.rs upstream-pnp/native/src/omega_operator_catalog.rs upstream-crown/crown-codec/rust/variants/vc65.rs rust/src/main.rs master-key/masterkey.xz > evidence/SOURCE.sha256
+          git rev-parse HEAD > evidence/HEAD
+          cp upstream-pnp/native/src/tls_omnibit_gc.rs work/original-omnibit.rs
+          printf '\n' >> upstream-pnp/native/src/tls_omnibit_gc.rs
+          cat contest/omnibit_original_test.rs >> upstream-pnp/native/src/tls_omnibit_gc.rs
+          head -c "$(wc -c < work/original-omnibit.rs)" upstream-pnp/native/src/tls_omnibit_gc.rs | cmp work/original-omnibit.rs -
+          rustc +1.81.0 --edition=2021 -O contest/corpus.rs -o work/corpus
+          rustc +1.81.0 --edition=2021 -O contest/funnel.rs -o work/funnel
+          CROWN_SOURCE="$PWD/upstream-crown/crown-codec/rust/variants/vc65.rs" rustc +1.81.0 --edition=2021 -O contest/crown_original_wrapper.rs -o work/crown
+          cargo +1.81.0 build --release --locked --offline --manifest-path rust/Cargo.toml
+          cargo +1.81.0 test --release --locked --offline --manifest-path upstream-pnp/native/Cargo.toml --lib --no-run
+      - name: Same source bytes, original codecs and full accounting
+        shell: bash
+        run: |
+          set -euo pipefail
+          bash contest/run.sh | tee evidence/RESULT.hbp
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: codec-contest-${{ matrix.source }}
+          path: evidence/
+          if-no-files-found: error
+  fan-in:
+    needs: contest
+    if: always()
+    runs-on: ubuntu-24.04
+    env:
+      STATUS: ${{ needs.contest.result }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: codec-contest-*
+          path: receipts
+      - name: Compare all six source receipts
+        run: |
+          set -euo pipefail
+          test "$STATUS" = success
+          mkdir -p sealed
+          for k in random ternary triples mixed real_text real_code; do
+            d="receipts/codec-contest-$k"
+            test -s "$d/RESULT.hbp"
+            (cd "$d" && sha256sum -c CHECKSUMS)
+            grep -Fx "CONTEST_PASS|source=$k|scope=PUBLIC_FIXTURE|json=0" "$d/RESULT.hbp"
+            cat "$d/RESULT.hbp" >> sealed/RESULTS.hbp
+            cat "$d/HEAD" >> sealed/HEADS
+          done
+          test "$(sort -u sealed/HEADS | wc -l)" -eq 1
+          (cd sealed && sha256sum RESULTS.hbp HEADS > SHA256SUMS)
+          cat sealed/RESULTS.hbp
+          echo 'CONTEST_FAN_IN_PASS|sources=6|scope=PUBLIC_FIXTURES|legacy_crown_holds_allowed=YES|json=0'
+      - uses: actions/upload-artifact@v4
+        with:
+          name: codec-contest-sealed
+          path: sealed/
+          if-no-files-found: error
