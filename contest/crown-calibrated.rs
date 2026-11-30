@@ -316,7 +316,7 @@ fn main(){
         assert_eq!(a[1],"decode");
         assert!(input.len()>=13);
         let n=usize::try_from(u64::from_le_bytes(input[..8].try_into().unwrap())).unwrap();
-        assert!(n<=100_000_000);assert_eq!(input[8],mode);
+        assert!(n<=1_000_000_000);assert_eq!(input[8],mode);
         let out=original::decode(&input[9..],n,mode);
         std::fs::write(&a[3],out).unwrap();
     }
