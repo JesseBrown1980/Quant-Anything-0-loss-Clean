@@ -1,5 +1,10 @@
 # Quant Anything, 0 loss: the clean version
 
+## November 29 — original-codec funnel tournament
+
+[Matched-input contest and source pins](contest/README.md). Six public fixtures, exact original P-NP Omnibit40, Quant room/stream, legacy Crown VC65 at k=10, raw and standard compression controls; whole-file funnel counts all required components and independently restores selected archives. Hosted measurements pending. Separate shared-key and standalone BPC; no address-only compression claim.
+
+
 Programs, the master key, and a set of codexes that return enwik10. Everything here runs with Rust 1.81 or later and
 nothing else: no Node, no Python, no outside crates in the codex program, integers only.
 
