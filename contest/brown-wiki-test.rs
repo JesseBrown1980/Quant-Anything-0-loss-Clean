@@ -1,7 +1,7 @@
 // Test-only appended adapter. Original BrownSlice, CenterColumn and signed
 // varint functions remain byte-identical at pinned P-NP source.
 #[cfg(test)]
-mod wiki_brown_contest {
+pub(crate) mod wiki_brown_contest {
     use super::*;
     use std::{fs,env};
     const BLOCK:usize=27*729;
@@ -9,7 +9,7 @@ mod wiki_brown_contest {
         let end=at.checked_add(n).unwrap();
         let v=&b[*at..end];*at=end;v
     }
-    fn encode(input:&[u8],compact:bool)->Vec<u8>{
+    pub(crate) fn encode(input:&[u8],compact:bool)->Vec<u8>{
         let mut out=b"BRWNWIK1".to_vec();
         out.push(u8::from(compact));
         out.extend_from_slice(&(input.len() as u64).to_le_bytes());
@@ -42,7 +42,7 @@ mod wiki_brown_contest {
         }
         out
     }
-    fn decode(input:&[u8])->Vec<u8>{
+    pub(crate) fn decode(input:&[u8])->Vec<u8>{
         assert!(input.starts_with(b"BRWNWIK1"));
         let mut at=8;
         let compact=take(input,&mut at,1)[0];assert!(compact<2);
