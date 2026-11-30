@@ -1,0 +1,126 @@
+name: Stacked Quant full enwik9 archive floors
+on:
+  pull_request:
+    paths:
+      - 'contest/stacked-quant.rs'
+      - 'contest/stacked-quant-run.sh'
+      - '.github/workflows/stacked-quant.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: stacked-quant-${{ github.sha }}
+  cancel-in-progress: false
+jobs:
+  encode:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 350
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          repository: JesseBrown1980/P-NP
+          ref: f4c73fb630c38fc05628be2e6ff7a78643167867
+          path: upstream-pnp
+          persist-credentials: false
+          sparse-checkout: |
+            native/src/prism.rs
+            policy/PRISM_SOURCE_PIN.hbi
+          sparse-checkout-cone-mode: false
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          repository: JesseBrown1980/Quant-anything-0-loss
+          ref: e979ebe114f32c5b6ab9c2325e252c4b8ce28ddd
+          path: upstream-crown
+          persist-credentials: false
+          sparse-checkout: crown-codec/rust/variants/vc65.rs
+          sparse-checkout-cone-mode: false
+      - name: Build strict integer-only pinned codecs and stacked projection
+        run: |
+          set -euo pipefail
+          mkdir -p work evidence
+          rustup toolchain install 1.81.0 --profile minimal --component clippy
+          bash contest/crown-integer-build.sh
+          rustup run 1.81.0 clippy-driver --edition=2021 -O -D unknown_lints -F unsafe_code -F clippy::float_arithmetic -F clippy::float_cmp -F clippy::cast_precision_loss contest/stacked-quant.rs -o work/stacked-quant
+          rustc +1.81.0 --edition=2021 -O --emit=llvm-ir contest/stacked-quant.rs -o work/stacked-quant.ll
+          if grep -En ' = (fneg|fadd|fsub|fmul|fdiv|frem|fcmp|fptosi|fptoui|sitofp|uitofp|fpext|fptrunc) ' work/stacked-quant.ll; then exit 1; fi
+          echo 'INTEGER_CRATE_PASS|crate=stacked-quant|rust=1.81.0|clippy=FLOAT_ARITHMETIC_FORBIDDEN|llvm_float_ops=0|unsafe=FORBIDDEN' | tee -a evidence/INTEGER.hbp
+          sha256sum contest/stacked-quant.rs work/stacked-quant.ll >> evidence/INTEGER_SOURCE.sha256
+          work/stacked-quant check | tee evidence/PROJECTION.hbp
+          git rev-parse HEAD > evidence/HEAD
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: 46348594785
+          name: enwik9-crown-archive-11
+          path: incoming
+      - name: Stack three successive paid parent/selector Quant floors
+        run: bash contest/stacked-quant-run.sh encode
+      - uses: actions/upload-artifact@v4
+        with:
+          name: stacked-enwik9-final
+          path: |
+            work/stack.fnl
+            evidence/
+          compression-level: 0
+          retention-days: 7
+          if-no-files-found: error
+  decode:
+    needs: encode
+    runs-on: ubuntu-24.04
+    timeout-minutes: 350
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          repository: JesseBrown1980/P-NP
+          ref: f4c73fb630c38fc05628be2e6ff7a78643167867
+          path: upstream-pnp
+          persist-credentials: false
+          sparse-checkout: |
+            native/src/prism.rs
+            policy/PRISM_SOURCE_PIN.hbi
+          sparse-checkout-cone-mode: false
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          repository: JesseBrown1980/Quant-anything-0-loss
+          ref: e979ebe114f32c5b6ab9c2325e252c4b8ce28ddd
+          path: upstream-crown
+          persist-credentials: false
+          sparse-checkout: crown-codec/rust/variants/vc65.rs
+          sparse-checkout-cone-mode: false
+      - name: Build strict integer-only pinned codecs and stacked projection
+        run: |
+          set -euo pipefail
+          mkdir -p work evidence
+          rustup toolchain install 1.81.0 --profile minimal --component clippy
+          bash contest/crown-integer-build.sh
+          rustup run 1.81.0 clippy-driver --edition=2021 -O -D unknown_lints -F unsafe_code -F clippy::float_arithmetic -F clippy::float_cmp -F clippy::cast_precision_loss contest/stacked-quant.rs -o work/stacked-quant
+          rustc +1.81.0 --edition=2021 -O --emit=llvm-ir contest/stacked-quant.rs -o work/stacked-quant.ll
+          if grep -En ' = (fneg|fadd|fsub|fmul|fdiv|frem|fcmp|fptosi|fptoui|sitofp|uitofp|fpext|fptrunc) ' work/stacked-quant.ll; then exit 1; fi
+          echo 'INTEGER_CRATE_PASS|crate=stacked-quant|rust=1.81.0|clippy=FLOAT_ARITHMETIC_FORBIDDEN|llvm_float_ops=0|unsafe=FORBIDDEN' | tee -a evidence/INTEGER.hbp
+          sha256sum contest/stacked-quant.rs work/stacked-quant.ll >> evidence/INTEGER_SOURCE.sha256
+          work/stacked-quant check | tee evidence/PROJECTION.hbp
+          git rev-parse HEAD > evidence/HEAD
+      - uses: actions/download-artifact@v4
+        with:
+          name: stacked-enwik9-final
+          path: incoming
+      - name: Reverse all three nested frames then restore entire original enwik9 with integer-only Crown
+        run: |
+          set -euo pipefail
+          cmp evidence/HEAD incoming/evidence/HEAD
+          bash contest/stacked-quant-run.sh decode
+          test "$(grep -c '^STACK_REVERSE|' evidence/REVERSE.hbp)" -eq 3
+          test "$(grep -c '^INTEGER_CRATE_PASS|' evidence/INTEGER.hbp)" -eq 4
+          (cd evidence && sha256sum HEAD *.hbp *.hbi *.anchor *.sha256 *.time > SEALED.sha256)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: stacked-enwik9-verified
+          path: evidence/
+          if-no-files-found: error
