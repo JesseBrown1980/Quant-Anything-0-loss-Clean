@@ -1,0 +1,80 @@
+name: Crown strict integer-only gate
+on:
+  pull_request:
+    paths:
+      - 'contest/crown-integer-build.sh'
+      - '.github/workflows/crown-integer.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  compare:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    strategy:
+      fail-fast: false
+      matrix:
+        bytes: [1000000]
+    env:
+      SIZE: ${{ matrix.bytes }}
+      WIDTH: 26
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          repository: JesseBrown1980/P-NP
+          ref: f4c73fb630c38fc05628be2e6ff7a78643167867
+          path: upstream-pnp
+          persist-credentials: false
+          sparse-checkout: |
+            native/src/prism.rs
+            policy/PRISM_SOURCE_PIN.hbi
+          sparse-checkout-cone-mode: false
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          repository: JesseBrown1980/Quant-anything-0-loss
+          ref: e979ebe114f32c5b6ab9c2325e252c4b8ce28ddd
+          path: upstream-crown
+          persist-credentials: false
+          sparse-checkout: crown-codec/rust/variants/vc65.rs
+          sparse-checkout-cone-mode: false
+      - name: Build exact original Crown and PRISM with experimental wrapper
+        run: |
+          set -euo pipefail
+          mkdir -p work evidence
+          rustup toolchain install 1.81.0 --profile minimal --component clippy
+          test "$(git -C upstream-pnp rev-parse HEAD)" = f4c73fb630c38fc05628be2e6ff7a78643167867
+          test "$(git hash-object upstream-pnp/native/src/prism.rs)" = fd1ba37e2211c45564e0cc66708c7b2d3cfe5731
+          test "$(git hash-object upstream-crown/crown-codec/rust/variants/vc65.rs)" = 308f0aa08d248add9bd8211159fb60c5295c0283
+          test "$(git hash-object rust/src/main.rs)" = c836e8f0fc478d641c9fee00f38b5be6d5ba20c4
+          sha256sum upstream-pnp/native/src/prism.rs upstream-crown/crown-codec/rust/variants/vc65.rs contest/* rust/src/main.rs > evidence/SOURCE.sha256
+          git rev-parse HEAD > evidence/HEAD
+          bash contest/crown-integer-build.sh
+          grep '  master-key/masterkey.xz$' SHA256SUMS | sha256sum -c -
+          grep '  example/enwik10-first-rooms/' SHA256SUMS | sha256sum -c -
+          xz -dc master-key/masterkey.xz > work/key.raw
+          work/quant unpack work/key.raw 2 example/enwik10-first-rooms/enwik10-first-14000.rooms work/full-prefix
+          echo '65775c95ba220e9cc45bf6f2e80ce2ab738a78e1bb89ed9dbfa29f8a5980835b  work/full-prefix' | sha256sum -c -
+          head -c "$SIZE" work/full-prefix > work/input
+          rm work/full-prefix work/key.raw
+          test "$(wc -c < work/input)" -eq "$SIZE"
+          sha256sum work/input | cut -d' ' -f1 > evidence/INPUT.sha256
+      - name: Seven calibrated Crown experiments, source-free inverse and memory meters
+        run: |
+          set -euo pipefail
+          bash contest/crown-calibrated-run.sh | tee evidence/LOG.hbp
+          grep -F 'mode=10|archive_bytes=219709|' evidence/RESULT.hbp
+          grep -F 'mode=11|archive_bytes=219251|' evidence/RESULT.hbp
+          grep -F 'archive_sha256=3bc77f19a275e60716af45dc46d048fcfd1c41119fb0f55d754d15ec707bf5b5|restore=EXACT' evidence/RESULT.hbp
+          grep -F 'archive_sha256=aadf308b67924d1d121ee1f30fd940f7989fd2d7c38c772696e6ebccf47e13ec|restore=EXACT' evidence/RESULT.hbp
+          test "$(grep -c '^INTEGER_CRATE_PASS|' evidence/INTEGER.hbp)" -eq 3
+          echo 'INTEGER_CROWN_PASS|rust=1.81.0|legacy_float=REMOVED|archive_parity=EXACT|scope=PROJECT_CRATES' | tee -a evidence/INTEGER.hbp
+          (cd evidence && sha256sum HEAD SOURCE.sha256 INPUT.sha256 INTEGER_SOURCE.sha256 *.hbp *.time > SHA256SUMS)
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: crown-integer-only-${{ matrix.bytes }}
+          path: evidence/
+          if-no-files-found: error
