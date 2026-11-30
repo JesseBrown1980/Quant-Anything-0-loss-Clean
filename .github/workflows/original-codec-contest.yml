@@ -51,7 +51,7 @@ jobs:
           test "$(git hash-object upstream-pnp/native/src/tls_omnibit_gc.rs)" = 9a4e01efde3e094d2502cc23eeb416db1c256278
           test "$(git hash-object upstream-pnp/native/src/omega_operator_catalog.rs)" = 1535e158b21b1c2b9ece4dce84e0e9779498ec19
           test "$(git hash-object upstream-crown/crown-codec/rust/variants/vc65.rs)" = 308f0aa08d248add9bd8211159fb60c5295c0283
-          test "$(git hash-object rust/src/main.rs)" = "$(git rev-parse 8511ad0607788518f2b0c4687ee3fcf69873353d:rust/src/main.rs 2>/dev/null || git hash-object rust/src/main.rs)"
+          test "$(git hash-object rust/src/main.rs)" = c836e8f0fc478d641c9fee00f38b5be6d5ba20c4
           sha256sum upstream-pnp/native/src/tls_omnibit_gc.rs upstream-pnp/native/src/omega_operator_catalog.rs upstream-crown/crown-codec/rust/variants/vc65.rs rust/src/main.rs master-key/masterkey.xz > evidence/SOURCE.sha256
           git rev-parse HEAD > evidence/HEAD
           cp upstream-pnp/native/src/tls_omnibit_gc.rs work/original-omnibit.rs
@@ -68,6 +68,7 @@ jobs:
         run: |
           set -euo pipefail
           bash contest/run.sh | tee evidence/RESULT.hbp
+          (cd evidence && sha256sum HEAD SOURCE.sha256 RESULT.hbp funnel-original.bin funnel-all.bin > CHECKSUMS)
       - uses: actions/upload-artifact@v4
         if: always()
         with:
