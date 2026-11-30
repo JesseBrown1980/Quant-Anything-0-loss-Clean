@@ -44,3 +44,126 @@ jobs:
           if grep -En ' = (fneg|fadd|fsub|fmul|fdiv|frem|fcmp|fptosi|fptoui|sitofp|uitofp|fpext|fptrunc) ' work/stage2.ll; then exit 1; fi
           work/stage2
           echo 'ORIGINAL_STAGE2_PASS|scope=HOST8_CONTRACT_AND_EXACT_REBASE|raw_body_inverse=NOT_CLAIMED|runtime=RUST_1_81'
+      - name: Bounded original Glyph Hyperstack and Stage2 freeze-play
+        run: |
+          set -euo pipefail
+          cp research/original-quants/recovered/glyph_hyperstack_first_floor_v1.py.reference.txt work/glyph.py
+          cat > work/rebase.rs <<'RS'
+          #[path="stage2.rs"] mod stage2;
+          use std::io::{self, Read, Write};
+          fn main() {
+              let mut raw=Vec::new();
+              io::stdin().read_to_end(&mut raw).unwrap();
+              let mut out=io::stdout().lock();
+              match std::env::args().nth(1).as_deref() {
+                  Some("encode") => {
+                      for s in stage2::transcode_256_to_1024(&raw) {
+                          out.write_all(&s.to_be_bytes()).unwrap();
+                      }
+                  }
+                  Some("decode") => {
+                      assert_eq!(raw.len()%2,0);
+                      let n:usize=std::env::args().nth(2).unwrap().parse().unwrap();
+                      let s:Vec<u16>=raw.chunks_exact(2).map(|b|u16::from_be_bytes([b[0],b[1]])).collect();
+                      assert!(s.iter().all(|&x|x<1024));
+                      let restored=stage2::transcode_1024_to_256(&s,n);
+                      assert_eq!(restored.len(),n);
+                      assert_eq!(stage2::transcode_256_to_1024(&restored),s);
+                      out.write_all(&restored).unwrap();
+                  }
+                  _ => panic!("mode")
+              }
+          }
+          RS
+          rustc +1.81.0 --edition=2021 -O -F unsafe_code work/rebase.rs -o work/rebase
+          cat > work/freeze_play.py <<'PY'
+          import hashlib, struct, subprocess, sys
+          from pathlib import Path
+          from collections import Counter
+          import glyph
+          root=Path(__file__).resolve().parent
+          def sha(x): return hashlib.sha256(x).digest()
+          def u16s(xs): return b''.join(struct.pack('>H',x) for x in xs)
+          def rebase(mode, data, n=None):
+              cmd=[str(root/'rebase'),mode]
+              if n is not None: cmd.append(str(n))
+              return subprocess.run(cmd,input=data,stdout=subprocess.PIPE,check=True).stdout
+          # Bounded byte-input reproduction of the historical Q8 sketch.
+          # Products are exactly representable in binary64 for all these indices.
+          # Integer-rational rounding, no claim of full historical IEEE oracle parity.
+          def q8(raw):
+              assert len(raw)<=(1<<20)
+              p=[0]*1024
+              for i,b in enumerate(raw):
+                  h=(i*2654435761)&0xffffffff
+                  p[h&1023]+= -b if h&0x80000000 else b
+              m=max(map(abs,p))
+              turbo=bytearray(); signs=bytearray(128); zeta=bytearray(); hist=[0]*256
+              for j,x in enumerate(p):
+                  q=(254*x+m)//(2*m) if m else 0
+                  turbo.append(q&255)
+                  if x<0: signs[j//8]|=1<<(j%8)
+                  a=abs(x)
+                  z=15
+                  if a and a*10**9>=m:
+                      z=0
+                      while z<15 and (a<<(z+1))<=m: z+=1
+                  zeta.append(z)
+                  hist[(q+128)&255]+=1
+              return bytes(turbo+signs+zeta)+struct.pack('<256I',*hist)
+          # Accounting-only archive framing, not a new compression operator.
+          # Header: magic, source length, rule count, token count, full source digest, tuple digest.
+          H=struct.Struct('>4sQII32s32s')
+          def play(path):
+              blob=path.read_bytes()
+              magic,n,nr,nt,digest,td=H.unpack_from(blob)
+              assert magic==b'QF01' and nr<=30
+              pos=H.size
+              tuple_=blob[pos:pos+3200]; pos+=3200
+              assert len(tuple_)==3200 and sha(tuple_)==td
+              rules=[]
+              for k in range(nr):
+                  new,l,r=struct.unpack_from('>HHH',blob,pos);pos+=6
+                  assert new==1024+k and l<new and r<new
+                  rules.append(dict(new_id=new,left=l,right=r))
+              assert len(blob)==pos+2*nt
+              tokens=[x[0] for x in struct.iter_unpack('>H',blob[pos:])]
+              assert all(t<1024+nr for t in tokens)
+              base=glyph._expand_tokens(tokens,rules)
+              raw=glyph.behcs1024_decode(dict(orig_len=n,glyphs=base))
+              assert sha(raw)==digest and q8(raw)==tuple_
+              sys.stdout.buffer.write(raw)
+          if len(sys.argv)>1:
+              play(Path(sys.argv[1]));sys.exit(0)
+          fixtures={
+              'repeat':(b'ABCD'*2048),
+              'structured':(b'<page><title>Alpha</title><text>repeat words and symbols.</text></page>\n'*120),
+              'hash_control':b''.join(sha(i.to_bytes(4,'big')) for i in range(256)),
+              'unaligned':(b'0123456789'*819)+b'xyz',
+          }
+          for name,raw in fixtures.items():
+              row=glyph._train_cube(name,raw,glyph.CANONICAL_SEATS[0],30,1)
+              rules=row['accepted_merges']; tokens=row['final_tokens']
+              assert row['restore'] and len(row['passes'])==30
+              assert all(p['measurement_restore'] for p in row['passes'])
+              assert 2*len(row['frame']['glyphs'])-2*len(tokens)-6*len(rules)==sum(r['net_gain'] for r in rules)
+              tuple_=q8(raw)
+              assert len(tuple_)==3200
+              symbols=rebase('encode',tuple_)
+              assert len(symbols)==5120 and rebase('decode',symbols,3200)==tuple_
+              # The Rust rebase is also checked against the original glyph reference on raw padded groups.
+              padded=raw+b'\0'*((-len(raw))%5)
+              assert rebase('encode',padded)==u16s(row['frame']['glyphs'])
+              frozen=b''.join(struct.pack('>HHH',r['new_id'],r['left'],r['right']) for r in rules)
+              stream=u16s(tokens)
+              archive=H.pack(b'QF01',len(raw),len(rules),len(tokens),sha(raw),sha(tuple_))+tuple_+frozen+stream
+              path=root/(name+'.qf');path.write_bytes(archive)
+              restored=subprocess.run([sys.executable,__file__,str(path)],stdout=subprocess.PIPE,check=True).stdout
+              assert restored==raw
+              # Remove one final byte; fresh playback must reject.
+              bad=root/(name+'.bad');bad.write_bytes(archive[:-1])
+              assert subprocess.run([sys.executable,__file__,str(bad)],stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL).returncode!=0
+              print(f'FREEZEPLAY|case={name}|raw={len(raw)}|passes=30|rules={len(rules)}|base_u16={2*len(row["frame"]["glyphs"])}|frozen_catalog={len(frozen)}|frozen_tokens={len(stream)}|tuple={len(tuple_)}|header={H.size}|total={len(archive)}|bpc_exact={8*len(archive)}/{len(raw)}|sha256={sha(raw).hex()}|restore=PASS|truncation=REJECTED|json=0',flush=True)
+          print('BOUNDED_FREEZEPLAY_PASS|scope=ORIGINAL_GLYPH_ORACLE_AND_NATIVE_STAGE2_REBASE|q8=BOUNDED_INTEGER_REPRODUCTION_NOT_IEEE_PARITY|runtime=PYTHON_ORACLE_PLUS_RUST_1_81|archive=EXPERIMENTAL_ACCOUNTING_FRAME|recursive_jesse_quant=NOT_CLAIMED|json=0')
+          PY
+          python3 work/freeze_play.py
