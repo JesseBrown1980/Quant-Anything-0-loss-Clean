@@ -1,0 +1,71 @@
+name: Original Hugging Face and Mythos reverse controls
+on:
+  pull_request:
+    paths:
+      - 'contest/hf-reverse.sh'
+      - '.github/workflows/hf-reverse.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  hf-path2:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          repository: JesseBrown1980/path2-two-shadow-recovery
+          ref: e1c63037a800634eecbe91fcdcf00a74e4934dc1
+          path: upstream-path2
+          persist-credentials: false
+      - name: Original source pins and native Rust build
+        run: |
+          set -euo pipefail
+          rustup toolchain install 1.81.0 --profile minimal
+          mkdir -p work evidence
+          test "$(git -C upstream-path2 rev-parse HEAD)" = e1c63037a800634eecbe91fcdcf00a74e4934dc1
+          test "$(git hash-object upstream-path2/src/lib.rs)" = c62cf03000b6dade20362b1baacea429d281e031
+          test "$(git hash-object rust-leaves/src/main.rs)" = 3bb7cbf1f023a67abcbf24c654f36ad404da2ffb
+          rustc +1.81.0 --edition=2021 --crate-type=rlib --crate-name path2_two_shadow_recovery -O upstream-path2/src/lib.rs -o work/libpath2_two_shadow_recovery.rlib
+          rustc +1.81.0 --edition=2021 -O rust-leaves/src/main.rs --extern path2_two_shadow_recovery=work/libpath2_two_shadow_recovery.rlib -o work/path2
+          git rev-parse HEAD > evidence/HEAD
+      - name: Original public GGUF metadata, hash gate and store-free reverse
+        run: |
+          set -euo pipefail
+          bash contest/hf-reverse.sh
+          (cd evidence && sha256sum HEAD *.hbp > SHA256SUMS)
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: hf-original-reverse-evidence
+          path: evidence/
+          if-no-files-found: error
+  mythos:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          repository: JesseBrown1980/mythos-as-the-trits-themselves
+          ref: 53c492e51a4d3e62ab67db4658adae8704e74b07
+          persist-credentials: false
+      - name: Original Mythos GGUF and forward-reverse trit network
+        run: |
+          set -euo pipefail
+          rustup toolchain install 1.81.0 --profile minimal --component clippy
+          test "$(git rev-parse HEAD)" = 53c492e51a4d3e62ab67db4658adae8704e74b07
+          echo '3dd92a42160a38c121980957ce9eabbea216678892801d7ea3ed4e99e96c3aae  star/ACER-MYTHOS-BLUE.gguf' | sha256sum -c -
+          cargo +1.81.0 clippy --release --all-targets -- -D warnings
+          cargo +1.81.0 test --release
+          cargo +1.81.0 run --release -- star/ACER-MYTHOS-BLUE.gguf out
+          (cd out && sha256sum -c ../results/SHA256SUMS)
+          cat out/RESULT.hbp
+          echo 'MYTHOS_REVERSE_PASS|source=ORIGINAL_GGUF|scope=TRIT_STATE_NOT_WIKIPEDIA|json=0'
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mythos-original-reverse-evidence
+          path: out/
+          if-no-files-found: error
