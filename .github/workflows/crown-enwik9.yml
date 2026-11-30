@@ -1,0 +1,201 @@
+name: Full enwik9 continuous Crown calibration floors
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/crown-enwik9.yml'
+      - 'contest/crown-enwik9.sh'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: crown-enwik9-${{ github.sha }}
+  cancel-in-progress: false
+jobs:
+  source:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - name: Acquire and authenticate original enwik9
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p source
+          ok=0
+          for attempt in 1 2 3 4; do
+            rm -f source/enwik9.zip source/body
+            if curl -L --fail --retry 2 --max-time 1800 -o source/enwik9.zip https://mattmahoney.net/dc/enwik9.zip &&
+               unzip -p source/enwik9.zip enwik9 > source/body &&
+               test "$(wc -c < source/body)" -eq 1000000000 &&
+               echo '159b85351e5f76e60cbe32e04c677847a9ecba3adc79addab6f4c6c7aa3744bc  source/body' | sha256sum -c -; then
+              ok=1
+              break
+            fi
+          done
+          test "$ok" = 1
+          rm source/body
+          sha256sum source/enwik9.zip
+          echo 'ENWIK9_SOURCE|bytes=1000000000|sha256=159b85351e5f76e60cbe32e04c677847a9ecba3adc79addab6f4c6c7aa3744bc|status=PASS'
+      - uses: actions/upload-artifact@v4
+        with:
+          name: authenticated-enwik9
+          path: source/enwik9.zip
+          compression-level: 0
+          retention-days: 2
+  encode:
+    needs: source
+    runs-on: ubuntu-24.04
+    timeout-minutes: 350
+    strategy:
+      fail-fast: false
+      matrix:
+        mode: [10,14,15,16,11]
+    env:
+      WIDTH: 26
+      MODE: ${{ matrix.mode }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          repository: JesseBrown1980/P-NP
+          ref: f4c73fb630c38fc05628be2e6ff7a78643167867
+          path: upstream-pnp
+          persist-credentials: false
+          sparse-checkout: |
+            native/src/prism.rs
+            policy/PRISM_SOURCE_PIN.hbi
+          sparse-checkout-cone-mode: false
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          repository: JesseBrown1980/Quant-anything-0-loss
+          ref: e979ebe114f32c5b6ab9c2325e252c4b8ce28ddd
+          path: upstream-crown
+          persist-credentials: false
+          sparse-checkout: crown-codec/rust/variants/vc65.rs
+          sparse-checkout-cone-mode: false
+      - name: Build pinned 26-bit Crown and exact Q-PRISM
+        run: |
+          set -euo pipefail
+          mkdir -p work evidence
+          rustup toolchain install 1.81.0 --profile minimal
+          test "$(git -C upstream-pnp rev-parse HEAD)" = f4c73fb630c38fc05628be2e6ff7a78643167867
+          test "$(git hash-object upstream-pnp/native/src/prism.rs)" = fd1ba37e2211c45564e0cc66708c7b2d3cfe5731
+          test "$(git hash-object upstream-crown/crown-codec/rust/variants/vc65.rs)" = 308f0aa08d248add9bd8211159fb60c5295c0283
+          test "$(git hash-object rust/src/main.rs)" = c836e8f0fc478d641c9fee00f38b5be6d5ba20c4
+          sha256sum upstream-pnp/native/src/prism.rs upstream-crown/crown-codec/rust/variants/vc65.rs contest/* rust/src/main.rs > evidence/SOURCE.sha256
+          git rev-parse HEAD > evidence/HEAD
+          orig=upstream-crown/crown-codec/rust/variants/vc65.rs
+          test "$(grep -c '^const TBITS: u32 = 28;' "$orig")" -eq 1
+          sed "s/^const TBITS: u32 = 28;/const TBITS: u32 = $WIDTH;/" "$orig" > work/width-crown.rs
+          sed "s/^const TBITS: u32 = $WIDTH;/const TBITS: u32 = 28;/" work/width-crown.rs | cmp "$orig" -
+          sha256sum work/width-crown.rs >> evidence/SOURCE.sha256
+          CROWN_SOURCE="$PWD/work/width-crown.rs" rustc +1.81.0 --edition=2021 -O contest/crown-calibrated.rs -o work/crown-calibrated
+          rustc +1.81.0 --edition=2021 -O contest/fnl-stream.rs -o work/fnl-stream
+          rustc +1.81.0 --edition=2021 -O rust/src/main.rs -o work/quant
+      - uses: actions/download-artifact@v4
+        with:
+          name: authenticated-enwik9
+          path: source
+      - name: Encode uninterrupted 1GB stream
+        run: bash contest/crown-enwik9.sh encode
+      - uses: actions/upload-artifact@v4
+        with:
+          name: enwik9-crown-archive-${{ matrix.mode }}
+          path: |
+            work/archive.fnl
+            evidence/
+          compression-level: 0
+          retention-days: 3
+          if-no-files-found: error
+  decode:
+    needs: encode
+    runs-on: ubuntu-24.04
+    timeout-minutes: 350
+    strategy:
+      fail-fast: false
+      matrix:
+        mode: [10,14,15,16,11]
+    env:
+      WIDTH: 26
+      MODE: ${{ matrix.mode }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          repository: JesseBrown1980/P-NP
+          ref: f4c73fb630c38fc05628be2e6ff7a78643167867
+          path: upstream-pnp
+          persist-credentials: false
+          sparse-checkout: |
+            native/src/prism.rs
+            policy/PRISM_SOURCE_PIN.hbi
+          sparse-checkout-cone-mode: false
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          repository: JesseBrown1980/Quant-anything-0-loss
+          ref: e979ebe114f32c5b6ab9c2325e252c4b8ce28ddd
+          path: upstream-crown
+          persist-credentials: false
+          sparse-checkout: crown-codec/rust/variants/vc65.rs
+          sparse-checkout-cone-mode: false
+      - name: Build pinned 26-bit Crown and exact Q-PRISM
+        run: |
+          set -euo pipefail
+          mkdir -p work evidence
+          rustup toolchain install 1.81.0 --profile minimal
+          test "$(git -C upstream-pnp rev-parse HEAD)" = f4c73fb630c38fc05628be2e6ff7a78643167867
+          test "$(git hash-object upstream-pnp/native/src/prism.rs)" = fd1ba37e2211c45564e0cc66708c7b2d3cfe5731
+          test "$(git hash-object upstream-crown/crown-codec/rust/variants/vc65.rs)" = 308f0aa08d248add9bd8211159fb60c5295c0283
+          test "$(git hash-object rust/src/main.rs)" = c836e8f0fc478d641c9fee00f38b5be6d5ba20c4
+          sha256sum upstream-pnp/native/src/prism.rs upstream-crown/crown-codec/rust/variants/vc65.rs contest/* rust/src/main.rs > evidence/SOURCE.sha256
+          git rev-parse HEAD > evidence/HEAD
+          orig=upstream-crown/crown-codec/rust/variants/vc65.rs
+          test "$(grep -c '^const TBITS: u32 = 28;' "$orig")" -eq 1
+          sed "s/^const TBITS: u32 = 28;/const TBITS: u32 = $WIDTH;/" "$orig" > work/width-crown.rs
+          sed "s/^const TBITS: u32 = $WIDTH;/const TBITS: u32 = 28;/" work/width-crown.rs | cmp "$orig" -
+          sha256sum work/width-crown.rs >> evidence/SOURCE.sha256
+          CROWN_SOURCE="$PWD/work/width-crown.rs" rustc +1.81.0 --edition=2021 -O contest/crown-calibrated.rs -o work/crown-calibrated
+          rustc +1.81.0 --edition=2021 -O contest/fnl-stream.rs -o work/fnl-stream
+          rustc +1.81.0 --edition=2021 -O rust/src/main.rs -o work/quant
+      - uses: actions/download-artifact@v4
+        with:
+          name: enwik9-crown-archive-${{ matrix.mode }}
+          path: incoming
+      - name: Independently restore entire source without source artifact
+        run: bash contest/crown-enwik9.sh decode
+      - uses: actions/upload-artifact@v4
+        with:
+          name: enwik9-crown-verified-${{ matrix.mode }}
+          path: evidence/
+          if-no-files-found: error
+  fan-in:
+    needs: decode
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: enwik9-crown-verified-*
+          path: results
+      - name: Seal five full-stream comparisons
+        run: |
+          set -euo pipefail
+          mkdir -p sealed
+          for mode in 10 14 15 16 11; do
+            d="results/enwik9-crown-verified-$mode"
+            (cd "$d" && sha256sum -c SHA256SUMS)
+            grep -E "^ENWIK9_CROWN_RESULT\\|mode=$mode\\|source_bytes=1000000000\\|source_sha256=159b85351e5f76e60cbe32e04c677847a9ecba3adc79addab6f4c6c7aa3744bc\\|archive_bytes=[0-9]+\\|bpc_exact=[0-9]+/1000000000\\|archive_sha256=[a-f0-9]{64}\\|restore=EXACT$" "$d/RESULT.hbp" >> sealed/RESULTS.hbp
+            grep '^ENWIK9_CHECKPOINT|' "$d/encode.hbp" >> sealed/CHECKPOINTS.hbp
+            grep '^CALIBRATED_METER|' "$d/encode.hbp" >> sealed/METERS.hbp
+          done
+          test "$(wc -l < sealed/RESULTS.hbp)" -eq 5
+          test "$(wc -l < sealed/CHECKPOINTS.hbp)" -eq 30
+          cat sealed/RESULTS.hbp sealed/CHECKPOINTS.hbp
+          echo 'ENWIK9_CROWN_FAN_IN_PASS|modes=5|bytes_per_mode=1000000000|scope=CONTINUOUS_SINGLE_STREAM'
+          (cd sealed && sha256sum *.hbp > SHA256SUMS)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: enwik9-crown-sealed
+          path: sealed/
