@@ -144,14 +144,14 @@ mod original {
         nodes:Vec<Vec<Correction>>, weights:Vec<[u64;5]>,
         probabilities:[i32;5], indices:[usize;4], route:usize,
         group:usize, mode:u8, changes:u64, bits:u64, floor_mass:[u64;5],
-        gc_events:u64, discarded_slots:u64, discarded_live:u64, regenerated:u64,
+        gc_events:u64, discarded_slots:u64, discarded_live:u64, regenerated:u64, gc_chain:String,
     }
     impl Calibrated {
         fn new(mode:u8)->Self{
             let active=mode>=11;
             Self{nodes:if active{SIZES.iter().enumerate().map(|(i,&n)|if mode==17&&i>0{Vec::new()}else{vec![Correction{offset:0,observations:0};n]}).collect()}else{Vec::new()},
                 weights:if active{vec![[MASS*15/16,MASS/64,MASS/64,MASS/64,MASS/64];GROUPS]}else{Vec::new()},
-                probabilities:[32768;5],indices:[0;4],route:0,group:0,mode,changes:0,bits:0,floor_mass:[0;5],gc_events:0,discarded_slots:0,discarded_live:0,regenerated:0}
+                probabilities:[32768;5],indices:[0;4],route:0,group:0,mode,changes:0,bits:0,floor_mass:[0;5],gc_events:0,discarded_slots:0,discarded_live:0,regenerated:0,gc_chain:if mode==17{sha256(b"CROWN-GC-256-GENESIS-v1")}else{String::new()}}
         }
         fn begin(&mut self,hist:&[u8]){
             if self.nodes.is_empty(){return;}
@@ -188,6 +188,20 @@ mod original {
         fn collect(&mut self){
             if self.mode!=17||self.nodes[1].is_empty(){return;}
             self.gc_events+=1;
+            // Hash transient state for independent playback parity. The
+            // temporary bytes are discarded; no state snapshot enters the wire.
+            let mut receipt=Vec::with_capacity(180000);
+            receipt.extend_from_slice(self.gc_chain.as_bytes());
+            receipt.extend_from_slice(&self.gc_events.to_le_bytes());
+            for level in &self.nodes{
+                for state in level{
+                    receipt.extend_from_slice(&state.offset.to_le_bytes());
+                    receipt.extend_from_slice(&state.observations.to_le_bytes());
+                }
+            }
+            for w in &self.weights{for v in w{receipt.extend_from_slice(&v.to_le_bytes());}}
+            self.gc_chain=sha256(&receipt);
+            drop(receipt);
             for level in self.nodes.iter_mut().skip(1){
                 self.discarded_slots+=level.len() as u64;
                 self.discarded_live+=level.iter().filter(|x|x.observations!=0).count() as u64;
@@ -267,7 +281,7 @@ mod original {
             println!("CALIBRATED_METER|mode={mode}|phase={phase}|state_bytes={bytes}|bits={}|changed={}|mass_sums={masses}",self.bits,self.changes);
             if self.mode==17{
                 let upper_slots=self.nodes.iter().skip(1).map(Vec::len).sum::<usize>();
-                println!("GC_METER|mode={mode}|phase={phase}|gulp_bytes={GULP}|collections={}|discarded_slots={}|discarded_live={}|regenerated={}|retained_floor_slots={}|upper_slots={upper_slots}|serialized_upper_bytes=0|serialized_selectors=0",self.gc_events,self.discarded_slots,self.discarded_live,self.regenerated,self.nodes[0].len());
+                println!("GC_METER|mode={mode}|phase={phase}|gulp_bytes={GULP}|collections={}|discarded_slots={}|discarded_live={}|regenerated={}|retained_floor_slots={}|upper_slots={upper_slots}|serialized_upper_bytes=0|serialized_selectors=0|state_hash={}",self.gc_events,self.discarded_slots,self.discarded_live,self.regenerated,self.nodes[0].len(),self.gc_chain);
             }
         }
     }
