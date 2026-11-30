@@ -105,6 +105,8 @@ jobs:
               grep '^HIERARCHY_METER|' "$d/$mode.encode.hbp" >> sealed/METERS.hbp
               printf 'TABLE_BITS=%s|' "$width" >> sealed/METERS.hbp
               grep '^BOUNDED_MATCH|' "$d/$mode.encode.hbp" >> sealed/METERS.hbp
+              printf 'SOURCE_BYTES=%s|' "$n" >> sealed/METERS.hbp
+              grep '^CALIBRATED_METER|' "$d/$mode.encode.hbp" >> sealed/METERS.hbp
             done
             cat "$d/HEAD" >> sealed/HEADS
           done
