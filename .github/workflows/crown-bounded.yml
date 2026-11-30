@@ -1,0 +1,119 @@
+name: Memory-bounded Crown context and match ablation
+on:
+  pull_request:
+    paths:
+      - 'contest/crown-bounded.rs'
+      - 'contest/crown-bounded-run.sh'
+      - '.github/workflows/crown-bounded.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  compare:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    strategy:
+      fail-fast: false
+      matrix:
+        bits: [24,26,27]
+    env:
+      SIZE: 1000000
+      WIDTH: ${{ matrix.bits }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          repository: JesseBrown1980/P-NP
+          ref: f4c73fb630c38fc05628be2e6ff7a78643167867
+          path: upstream-pnp
+          persist-credentials: false
+          sparse-checkout: |
+            native/src/prism.rs
+            policy/PRISM_SOURCE_PIN.hbi
+          sparse-checkout-cone-mode: false
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          repository: JesseBrown1980/Quant-anything-0-loss
+          ref: e979ebe114f32c5b6ab9c2325e252c4b8ce28ddd
+          path: upstream-crown
+          persist-credentials: false
+          sparse-checkout: crown-codec/rust/variants/vc65.rs
+          sparse-checkout-cone-mode: false
+      - name: Build exact original Crown and PRISM with experimental wrapper
+        run: |
+          set -euo pipefail
+          mkdir -p work evidence
+          rustup toolchain install 1.81.0 --profile minimal
+          test "$(git -C upstream-pnp rev-parse HEAD)" = f4c73fb630c38fc05628be2e6ff7a78643167867
+          test "$(git hash-object upstream-pnp/native/src/prism.rs)" = fd1ba37e2211c45564e0cc66708c7b2d3cfe5731
+          test "$(git hash-object upstream-crown/crown-codec/rust/variants/vc65.rs)" = 308f0aa08d248add9bd8211159fb60c5295c0283
+          test "$(git hash-object rust/src/main.rs)" = c836e8f0fc478d641c9fee00f38b5be6d5ba20c4
+          sha256sum upstream-pnp/native/src/prism.rs upstream-crown/crown-codec/rust/variants/vc65.rs contest/* rust/src/main.rs > evidence/SOURCE.sha256
+          git rev-parse HEAD > evidence/HEAD
+          orig=upstream-crown/crown-codec/rust/variants/vc65.rs
+          test "$(grep -c '^const TBITS: u32 = 28;' "$orig")" -eq 1
+          sed "s/^const TBITS: u32 = 28;/const TBITS: u32 = $WIDTH;/" "$orig" > work/width-crown.rs
+          sed "s/^const TBITS: u32 = $WIDTH;/const TBITS: u32 = 28;/" work/width-crown.rs | cmp "$orig" -
+          sha256sum work/width-crown.rs >> evidence/SOURCE.sha256
+          CROWN_SOURCE="$PWD/work/width-crown.rs" rustc +1.81.0 --edition=2021 -O contest/crown-bounded.rs -o work/crown-bounded
+          rustc +1.81.0 --edition=2021 -O contest/fnl-stream.rs -o work/fnl-stream
+          rustc +1.81.0 --edition=2021 -O rust/src/main.rs -o work/quant
+          grep '  master-key/masterkey.xz$' SHA256SUMS | sha256sum -c -
+          grep '  example/enwik10-first-rooms/' SHA256SUMS | sha256sum -c -
+          xz -dc master-key/masterkey.xz > work/key.raw
+          work/quant unpack work/key.raw 2 example/enwik10-first-rooms/enwik10-first-14000.rooms work/full-prefix
+          echo '65775c95ba220e9cc45bf6f2e80ce2ab738a78e1bb89ed9dbfa29f8a5980835b  work/full-prefix' | sha256sum -c -
+          head -c "$SIZE" work/full-prefix > work/input
+          rm work/full-prefix work/key.raw
+          test "$(wc -c < work/input)" -eq "$SIZE"
+          sha256sum work/input | cut -d' ' -f1 > evidence/INPUT.sha256
+      - name: Six bounded Crown experiments, source-free inverse and memory meters
+        run: |
+          set -euo pipefail
+          bash contest/crown-bounded-run.sh | tee evidence/LOG.hbp
+          (cd evidence && sha256sum HEAD SOURCE.sha256 INPUT.sha256 *.hbp *.time > SHA256SUMS)
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: crown-bounded-${{ matrix.bits }}
+          path: evidence/
+          if-no-files-found: error
+  fan-in:
+    needs: compare
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: crown-bounded-*
+          path: results
+      - name: Validate complete result roster and exact baseline equivalence
+        run: |
+          set -euo pipefail
+          mkdir -p sealed
+          n=1000000
+          for width in 24 26 27; do
+            d="results/crown-bounded-$width"
+            (cd "$d" && sha256sum -c SHA256SUMS)
+            sha=$(cat "$d/INPUT.sha256")
+            grep '^BASELINE_EQUIVALENCE|original_compress=EXACT|match_symbols=0$' "$d/BASELINE.hbp"
+            grep '^PRISM_CHECK|roundtrips=65536|negative=2|status=PASS$' "$d/PRISM.hbp"
+            for mode in 0 1 5 8 9 10; do
+              grep -E "^HIERARCHY_RESULT\|source_bytes=$n\|source_sha256=$sha\|table_bits=$width\|mode=$mode\|archive_bytes=[0-9]+\|bpc_exact=[0-9]+/$n\|shared_decoder_bytes=[0-9]+\|archive_sha256=[a-f0-9]{64}\|restore=EXACT$" "$d/RESULT.hbp" >> sealed/RESULTS.hbp
+              printf 'TABLE_BITS=%s|' "$width" >> sealed/METERS.hbp
+              grep '^HIERARCHY_METER|' "$d/$mode.encode.hbp" >> sealed/METERS.hbp
+              printf 'TABLE_BITS=%s|' "$width" >> sealed/METERS.hbp
+              grep '^BOUNDED_MATCH|' "$d/$mode.encode.hbp" >> sealed/METERS.hbp
+            done
+            cat "$d/HEAD" >> sealed/HEADS
+          done
+          test "$(wc -l < sealed/RESULTS.hbp)" -eq 18
+          test "$(sort -u sealed/HEADS | wc -l)" -eq 1
+          cat sealed/RESULTS.hbp sealed/METERS.hbp
+          echo 'CROWN_BOUNDED_PASS|sources=1|table_widths=3|modes=6|scope=BOUNDED_MATCH_NOT_BOUNDED_HISTORY'
+          (cd sealed && sha256sum *.hbp HEADS > SHA256SUMS)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: crown-bounded-sealed
+          path: sealed/
