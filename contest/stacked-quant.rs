@@ -7,9 +7,12 @@ struct Bits<'a>{data:&'a [u8],at:usize}
 impl<'a> Bits<'a>{
     fn read(&mut self,n:usize)->u32{
         let mut value=0;
-        for _ in 0..n{
-            let bit=if self.at<self.data.len()*8{(self.data[self.at/8]>>(7-self.at%8))&1}else{0};
-            value=(value<<1)|u32::from(bit);self.at+=1;
+        let mut left=n;
+        while left!=0{
+            let off=self.at%8;let take=left.min(8-off);
+            let byte=self.data.get(self.at/8).copied().unwrap_or(0);
+            let digit=(u32::from(byte)>>(8-off-take))&((1<<take)-1);
+            value=(value<<take)|digit;self.at+=take;left-=take;
         }
         value
     }
