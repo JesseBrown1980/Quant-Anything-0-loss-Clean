@@ -174,7 +174,8 @@ mod original {
                 let k=address&(level.len()-1);self.indices[i]=k;
                 let node=level[k];
                 let offset=node.offset/256;
-                let alt=if node.observations>=8 && (self.mode!=14||i==0){
+                let active_depth=match self.mode{14=>1,15=>2,16=>3,_=>4};
+                let alt=if node.observations>=8 && i<active_depth{
                     tb.squash((s+offset).clamp(-2047,2047)).clamp(1,65534)
                 }else{p};
                 self.probabilities[i+1]=alt;
@@ -220,13 +221,13 @@ mod original {
             println!("CALIBRATED_METER|mode={mode}|phase={phase}|state_bytes={bytes}|bits={}|changed={}|mass_sums={masses}",self.bits,self.changes);
         }
     }
-    fn match_bits(mode:u8)->usize{match mode{8|10|11..=14=>20,9=>14,_=>0}}
+    fn match_bits(mode:u8)->usize{match mode{8|10..=16=>20,9=>14,_=>0}}
     fn settings(mode:u8)->(bool,usize,bool){
         match mode{
             0=>(false,0,false),1=>(true,0,false),
             2..=5=>(true,usize::from(mode-1),true),
             6=>(true,4,false),7=>(false,4,true),
-            8|9=>(true,4,true),10..=14=>(true,0,false),
+            8|9=>(true,4,true),10..=16=>(true,0,false),
             _=>panic!("unknown hierarchy mode")
         }
     }
@@ -242,7 +243,7 @@ mod original {
         }
         let mut m=Model::new(256,10);let mut h=Hierarchy::new(depth,route);let bits=match_bits(mode);let mut bounded=BoundedMatch::new(bits);let mut cal=Calibrated::new(mode);
         let mut enc=Enc::new();let b=m.b;let mut matches=0u64;
-        for &byte in data{
+        for (byte_index,&byte) in data.iter().enumerate(){
             if bits==0{begin(&mut m,repair);}else{bounded.begin(&mut m);}h.begin(&m.hist);cal.begin(&m.hist);
             matches+=u64::from(m.pred_glyph>=0);
             let mut c=1usize;
@@ -254,6 +255,11 @@ mod original {
                 c=(c<<1)|bit as usize;
             }
             if bits==0{finish_symbol(&mut m,i32::from(byte),repair);}else{bounded.finish(&mut m,i32::from(byte));}
+            let count=byte_index+1;
+            if data.len()==1_000_000_000 && [10_000_000,100_000_000,250_000_000,500_000_000,750_000_000,1_000_000_000].contains(&count){
+                println!("ENWIK9_CHECKPOINT|mode={mode}|source_bytes={count}|range_emitted_bytes={}|match_symbols={matches}|scope=UNFLUSHED_PREFIX",enc.out.len());
+                cal.meter(mode,&format!("checkpoint-{count}"));
+            }
         }
         report(mode,&h,matches,"encode");bounded.meter(mode,"encode");cal.meter(mode,"encode");
         enc.flush()
