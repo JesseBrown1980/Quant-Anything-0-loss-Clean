@@ -9,7 +9,10 @@ rc=("${PIPESTATUS[@]}")
 set -e
 test "${rc[2]}" = 0 && test "${rc[3]}" = 0
 test "${rc[0]}" = 0 || test "${rc[0]}" = 23 || test "${rc[0]}" = 141
-test "${rc[1]}" = 0 || test "${rc[1]}" = 141
+
+# bzip2 may return 1 on EPIPE when head has consumed the requested prefix.
+# Accept only after the exact 20 shard length checks below succeed.
+test "${rc[1]}" = 0 || test "${rc[1]}" = 141 || test "${rc[1]}" = 1
 test "$(find source -name 'part-*.gz' | wc -l)" -eq 20
 for i in $(seq -w 0 19); do
   f="source/part-$i.gz"
