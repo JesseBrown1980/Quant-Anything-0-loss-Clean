@@ -55,7 +55,7 @@ jobs:
           git rev-parse HEAD > evidence/HEAD
           cp upstream-pnp/native/src/brown_ledger.rs work/original.rs
           printf '\n' >> upstream-pnp/native/src/brown_ledger.rs
-          cat contest/combined-wiki-test.rs >> upstream-pnp/native/src/brown_ledger.rs
+          cat contest/brown-wiki-test.rs >> upstream-pnp/native/src/brown_ledger.rs
           head -c "$(wc -c < work/original.rs)" upstream-pnp/native/src/brown_ledger.rs | cmp work/original.rs -
           cp upstream-pnp/native/src/tls_entropy_omnibit.rs work/original-predictive.rs
           printf '\n' >> upstream-pnp/native/src/tls_entropy_omnibit.rs
