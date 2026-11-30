@@ -1,0 +1,79 @@
+name: Frozen Crown conservation and causal regeneration
+on:
+  pull_request:
+    paths:
+      - 'contest/crown-conservation.rs'
+      - '.github/workflows/crown-conservation.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  compare:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 240
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Strict integer-only side codec
+        run: |
+          set -euo pipefail
+          rustup toolchain install 1.81.0 --profile minimal --component clippy
+          mkdir -p work evidence
+          rustup run 1.81.0 clippy-driver --edition=2021 -O -D unknown_lints -F unsafe_code -F clippy::float_arithmetic -F clippy::float_cmp -F clippy::cast_precision_loss contest/crown-conservation.rs -o work/side
+          rustc +1.81.0 --edition=2021 -O --emit=llvm-ir contest/crown-conservation.rs -o work/side.ll
+          if grep -En ' = (fneg|fadd|fsub|fmul|fdiv|frem|fcmp|fptosi|fptoui|sitofp|uitofp|fpext|fptrunc) ' work/side.ll; then exit 1; fi
+          echo 'INTEGER_CRATE_PASS|crate=crown-frozen-side|rust=1.81.0|llvm_float_ops=0|unsafe=FORBIDDEN' | tee evidence/INTEGER.hbp
+      - name: Wait only for the already-running capture artifact
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          for attempt in $(seq 1 210); do
+            count=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/46429474763/artifacts" --jq '[.artifacts[] | select(.name=="frozen-crown-enwik9-reusable" and .expired==false)] | length')
+            if [ "$count" -eq 1 ]; then exit 0; fi
+            state=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/46429474763" --jq .status)
+            if [ "$state" = completed ]; then echo 'Capture completed without artifact'; exit 1; fi
+            sleep 60
+          done
+          exit 1
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: 46429474763
+          name: frozen-crown-enwik9-reusable
+          path: frozen
+      - name: Check exact observation conservation and compare causal sibling predictors
+        run: |
+          set -euo pipefail
+          (cd frozen && sha256sum -c SHA256SUMS)
+          n=$(wc -c < frozen/CROWN.cfr)
+          original=$(sha256sum frozen/CROWN.cfr | cut -d' ' -f1)
+          start=$(date +%s%N)
+          work/side quant frozen/CROWN.cfr evidence/CROWN-256.cfq | tee evidence/QUANT.hbp
+          rm frozen/CROWN.cfr
+          work/side play evidence/CROWN-256.cfq work/restored.cfr | tee evidence/PLAY.hbp
+          end=$(date +%s%N)
+          echo "$original  work/restored.cfr" | sha256sum -c -
+          test "$(wc -c < work/restored.cfr)" -eq "$n"
+          test "$(grep -c '^PARENT_ONLY|' evidence/QUANT.hbp)" -eq 3
+          test "$(grep -c '^FROZEN_SIDE_COMPARE|' evidence/QUANT.hbp)" -eq 3
+          test "$(grep -c '^COUNT_CONSERVATION|' evidence/QUANT.hbp)" -eq 3
+          test "$(grep -c '^REGEN_CANDIDATE|' evidence/QUANT.hbp)" -eq 12
+          test "$(grep -c '^CONSERVATION_CONTROL_PASS|' evidence/QUANT.hbp)" -eq 1
+          m=$(wc -c < evidence/CROWN-256.cfq)
+          echo "FROZEN_CONSERVATION_PASS|input_state_bytes=$n|output_codex_bytes=$m|saved_bytes=$((n-m))|elapsed_ns=$((end-start))|source_reencode=0|restore=EXACT|sha256=$original" | tee evidence/RESULT.hbp
+          printf 'HBPHEADER|schema=crown.frozen.conservation.v1\n' > evidence/SIDE.hbp
+          cat evidence/QUANT.hbp evidence/PLAY.hbp evidence/RESULT.hbp >> evidence/SIDE.hbp
+          sha=$(sha256sum evidence/SIDE.hbp | cut -d' ' -f1)
+          printf 'HBI|id=crown-frozen-side|offset=0|len=%s|sha=%s\n' "$(wc -c < evidence/SIDE.hbp)" "$sha" > evidence/SIDE.hbi
+          hbi=$(sha256sum evidence/SIDE.hbi | cut -d' ' -f1)
+          chain=$(printf '%s|%s' "$sha" "$hbi" | sha256sum | cut -d' ' -f1)
+          printf 'SIDE_ANCHOR|sha=%s|sh=%s|hbi_sha=%s|hash=%s\n' "$sha" "${sha:0:16}" "$hbi" "$chain" | tee evidence/SIDE.anchor
+          (cd evidence && sha256sum *.hbp *.hbi *.anchor CROWN-256.cfq > SHA256SUMS)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: frozen-crown-conservation-verified
+          path: evidence/
+          if-no-files-found: error
