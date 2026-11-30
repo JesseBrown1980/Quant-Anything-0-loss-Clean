@@ -32,7 +32,9 @@ jobs:
           ref: f4c73fb630c38fc05628be2e6ff7a78643167867
           path: upstream-pnp
           persist-credentials: false
-          sparse-checkout: native
+          sparse-checkout: |
+            native
+            policy
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           repository: JesseBrown1980/Quant-anything-0-loss
