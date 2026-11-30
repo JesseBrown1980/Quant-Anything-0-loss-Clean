@@ -4,6 +4,18 @@
 mod comparative_funnel_contest {
     use super::*;
     #[test]
+    fn decode_funnel_archive() {
+        let archive=fs::read(std::env::var("CONTEST_ARCHIVE").unwrap()).unwrap();
+        let n=u64::from_le_bytes(archive[..8].try_into().unwrap()) as usize;
+        let mut at=8; let mut events=Vec::new();
+        while at<archive.len(){events.extend(decode_block(&archive,&mut at,1).unwrap());}
+        assert_eq!(events.len(),(n*8+99)/100*100);
+        assert!(events[n*8..].iter().all(|&v|v==0));
+        events.truncate(n*8);
+        let bytes=events.chunks_exact(8).map(|x|x.iter().fold(0u8,|a,&b|(a<<1)|b)).collect::<Vec<_>>();
+        fs::write(std::env::var("CONTEST_RESTORED").unwrap(),bytes).unwrap();
+    }
+    #[test]
     fn common_byte_input() {
         let input=fs::read(std::env::var("CONTEST_INPUT").unwrap()).unwrap();
         let output=std::env::var("CONTEST_OUT").unwrap();
