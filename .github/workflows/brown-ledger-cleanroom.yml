@@ -1,0 +1,103 @@
+name: Brown Ledger preparation and isolated restore-only package
+on:
+  pull_request:
+    paths:
+      - 'contest/crown-brown-prep.rs'
+      - 'contest/brown-center.rs'
+      - 'contest/crown-brown-restore.rs'
+      - '.github/workflows/brown-ledger-cleanroom.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  prepare:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          repository: JesseBrown1980/P-NP
+          ref: 8ff8dfe5d80f8b6ae023c8f21116a9e80743ea33
+          path: original-brown
+          sparse-checkout: native/src/brown_ledger.rs
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: 46429474763
+          name: frozen-crown-enwik9-reusable
+          path: frozen
+      - name: Verify original Brown source and build integer-only preparation and restore
+        run: |
+          set -euo pipefail
+          mkdir -p work evidence release
+          test "$(git hash-object original-brown/native/src/brown_ledger.rs)" = 7636a50f3602d6707d9d2b46c69ff5d34130bb61
+          awk '/^fn put_signed\(/ {active=1} /^\/\/\/ A self-contained frozen slice\./ {active=0} active {print}' original-brown/native/src/brown_ledger.rs > work/center.rs
+          cmp work/center.rs contest/brown-center.rs
+          rustup toolchain install 1.81.0 --profile minimal --component clippy
+          for src in crown-brown-prep crown-brown-restore; do
+            rustup run 1.81.0 clippy-driver --edition=2021 -O -D unknown_lints -F unsafe_code -F clippy::float_arithmetic -F clippy::float_cmp -F clippy::cast_precision_loss "contest/$src.rs" -o "work/$src"
+            rustc +1.81.0 --edition=2021 -O --emit=llvm-ir "contest/$src.rs" -o "work/$src.ll"
+            if grep -En ' = (fneg|fadd|fsub|fmul|fdiv|frem|fcmp|fptosi|fptoui|sitofp|uitofp|fpext|fptrunc) ' "work/$src.ll"; then exit 1; fi
+            echo "INTEGER_CRATE_PASS|crate=$src|rust=1.81.0|llvm_float_ops=0|unsafe=FORBIDDEN" | tee -a evidence/INTEGER.hbp
+          done
+          (cd frozen && sha256sum -c SHA256SUMS)
+          echo 'bc25972ea104300fec1865b87ab0dc679261e4c879048b16e2ff5c98b3c6531c  frozen/CROWN.cfr' | sha256sum -c -
+      - name: Pay Brown Ledger and select smallest exact codex
+        run: |
+          set -euo pipefail
+          work/crown-brown-prep quant frozen/CROWN.cfr release/CROWN-256.cfq | tee evidence/PREPARE.hbp
+          test "$(grep -c '^BROWN_LEDGER_RUNG|' evidence/PREPARE.hbp)" -eq 3
+          cp contest/crown-brown-restore.rs release/restore.rs
+          printf 'bc25972ea104300fec1865b87ab0dc679261e4c879048b16e2ff5c98b3c6531c  restored.cfr\n' > release/EXPECTED.sha256
+          (cd release && sha256sum restore.rs CROWN-256.cfq EXPECTED.sha256 > SHA256SUMS)
+          bytes=$(wc -c < release/CROWN-256.cfq)
+          echo "BROWN_PREP|snapshot_bytes=179212|codex_bytes=$bytes|delta_vs_conservation=$((bytes-98316))|source_reencode=0|scope=FROZEN_CORRECTION_STATE" | tee evidence/RESULT.hbp
+      - uses: actions/upload-artifact@v4
+        with:
+          name: brown-ledger-restore-only
+          path: release/
+          if-no-files-found: error
+          retention-days: 90
+      - uses: actions/upload-artifact@v4
+        with:
+          name: brown-ledger-preparation-evidence
+          path: evidence/
+          if-no-files-found: error
+  restore:
+    needs: prepare
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: brown-ledger-restore-only
+          path: release
+      - name: Restore in fresh worker with no checkout and no original snapshot
+        run: |
+          set -euo pipefail
+          cd release
+          test "$(find . -maxdepth 1 -type f | wc -l)" -eq 4
+          test ! -e restored.cfr
+          sha256sum -c SHA256SUMS
+          rustup toolchain install 1.81.0 --profile minimal --component clippy
+          rustup run 1.81.0 clippy-driver --edition=2021 -O -D unknown_lints -F unsafe_code -F clippy::float_arithmetic -F clippy::float_cmp -F clippy::cast_precision_loss restore.rs -o restore
+          rustc +1.81.0 --edition=2021 -O --emit=llvm-ir restore.rs -o restore.ll
+          if grep -En ' = (fneg|fadd|fsub|fmul|fdiv|frem|fcmp|fptosi|fptoui|sitofp|uitofp|fpext|fptrunc) ' restore.ll; then exit 1; fi
+          ./restore CROWN-256.cfq restored.cfr | tee RESTORE.hbp
+          sha256sum -c EXPECTED.sha256
+          test "$(wc -c < restored.cfr)" -eq 179212
+          echo "BROWN_CLEANROOM_PASS|codex_bytes=$(wc -c < CROWN-256.cfq)|decoder_source_bytes=$(wc -c < restore.rs)|decoder_binary_bytes=$(wc -c < restore)|restored_bytes=179212|source_snapshot_present=NO|restore=EXACT|scope=FROZEN_CORRECTIONS_NOT_ENWIK9" | tee RESULT.hbp
+      - uses: actions/upload-artifact@v4
+        with:
+          name: brown-ledger-cleanroom-verified
+          path: |
+            release/RESTORE.hbp
+            release/RESULT.hbp
+            release/SHA256SUMS
+          if-no-files-found: error
