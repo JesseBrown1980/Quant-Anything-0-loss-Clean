@@ -84,6 +84,133 @@ mod wiki_predictive_contest {
         assert_eq!(hash_bytes(&output).as_bytes(),sha.as_slice());
         output
     }
+    // New reversible hard-prediction residual layer, using the original
+    // predictor, context updates, model serialization and Omega functions.
+    // Store the train/validation prefix, snapshots, mode, length and source hash.
+    fn residual_encode(input:&[u8],op:u8,models:&[Model])->Vec<u8>{
+        assert!(input.len()>=PREFIX);
+        let mut out=b"PNPRES01".to_vec();
+        out.extend_from_slice(&(input.len() as u64).to_le_bytes());
+        out.push(op);
+        out.extend_from_slice(hash_bytes(input).as_bytes());
+        out.extend_from_slice(&input[..PREFIX]);
+        for m in models{
+            let b=model_bytes(m);put_u16(&mut out,b.len()).unwrap();out.extend(b);
+        }
+        let mut contexts=[stochastic::Context::new();8];
+        for frame in input[PREFIX..].chunks(FRAME){
+            let mut pad=frame.to_vec();pad.resize(FRAME,0);
+            let transformed=apply_operator(op,&pad).unwrap();
+            for v in transformed{
+                let mut res=0u8;
+                for bit in 0..8{
+                    let actual=(v>>bit)&1;
+                    let predicted=u8::from(stochastic::predict(models[bit].choice,&models[bit].fit,&contexts[bit]).unwrap()>=5000);
+                    res|=(actual^predicted)<<bit;
+                    contexts[bit].observe(actual);
+                }
+                out.push(res);
+            }
+        }
+        out
+    }
+    fn residual_decode(archive:&[u8])->Vec<u8>{
+        assert!(archive.starts_with(b"PNPRES01"));
+        let mut at=8;
+        let n=usize::try_from(u64::from_le_bytes(take(archive,&mut at,8).try_into().unwrap())).unwrap();
+        assert!((PREFIX..=100_000_000).contains(&n));
+        let op=take(archive,&mut at,1)[0];assert!(op<40);
+        let sha=take(archive,&mut at,64);
+        let mut output=take(archive,&mut at,PREFIX).to_vec();
+        let mut models=Vec::new();
+        for _ in 0..8{
+            let k=u16_read(archive,&mut at).unwrap();
+            models.push(parse_model(take(archive,&mut at,k)).unwrap());
+        }
+        let mut contexts=[stochastic::Context::new();8];
+        while output.len()<n{
+            let mut restored=Vec::with_capacity(FRAME);
+            for &res in take(archive,&mut at,FRAME){
+                let mut v=0u8;
+                for bit in 0..8{
+                    let predicted=u8::from(stochastic::predict(models[bit].choice,&models[bit].fit,&contexts[bit]).unwrap()>=5000);
+                    let actual=((res>>bit)&1)^predicted;
+                    contexts[bit].observe(actual);v|=actual<<bit;
+                }
+                restored.push(v);
+            }
+            let plain=invert_operator(op,&restored).unwrap();
+            let len=(n-output.len()).min(FRAME);
+            assert!(plain[len..].iter().all(|&v|v==0));
+            output.extend_from_slice(&plain[..len]);
+        }
+        assert_eq!(at,archive.len());
+        assert_eq!(hash_bytes(&output).as_bytes(),sha);
+        output
+    }
+    #[test]
+    fn combined_prepare(){
+        use crate::brown_ledger::wiki_brown_contest as brown;
+        let input=fs::read(std::env::var("WIKI_INPUT").unwrap()).unwrap();
+        let dir=std::env::var("WIKI_OUT").unwrap();
+        let mut candidates=(0..40u8).map(|op|{
+            let(m,c)=trained(&input,op);(c,op,m)
+        }).collect::<Vec<_>>();
+        candidates.sort_by_key(|x|(x.0,x.1));
+        let (cost,op,model)=&candidates[0];
+        let (_,_,identity)=candidates.iter().find(|x|x.1==0).unwrap();
+        println!("COMBINED_VALIDATION|operators=40|selected={op}|range_proxy_cost={cost}|train_bytes=8000|valid_bytes=4000");
+        let brown_only=brown::encode(&input,true);
+        let r=residual_encode(&input,0,identity);
+        let omega=residual_encode(&input,*op,model);
+        assert_eq!(residual_decode(&r),input);
+        assert_eq!(residual_decode(&omega),input);
+        let rb=brown::encode(&r,true);
+        let ob=brown::encode(&omega,true);
+        let range=encode(&input,*op,true,model);
+        for (name,data) in [("brown",brown_only),("residual",r),("omega-residual",omega),("residual-brown",rb),("omega-residual-brown",ob),("omega-range",range)]{
+            fs::write(format!("{dir}/{name}.repr"),&data).unwrap();
+            println!("COMBINED_REPR|name={name}|bytes={}",data.len());
+        }
+    }
+    fn combined_inverse(mode:&str,bytes:&[u8])->Vec<u8>{
+        use crate::brown_ledger::wiki_brown_contest as brown;
+        match mode{
+            "brown"=>brown::decode(bytes),
+            "residual"|"omega-residual"=>residual_decode(bytes),
+            "residual-brown"|"omega-residual-brown"=>residual_decode(&brown::decode(bytes)),
+            "omega-range"=>decode(bytes),
+            _=>panic!("unknown combined representation")
+        }
+    }
+    #[test]
+    fn combined_reverse(){
+        let wire=fs::read(std::env::var("WIKI_ARCHIVE").unwrap()).unwrap();
+        let mode=std::env::var("COMBINED_MODE").unwrap();
+        let restored=combined_inverse(&mode,&wire);
+        fs::write(std::env::var("WIKI_RESTORED").unwrap(),&restored).unwrap();
+        println!("COMBINED_REVERSE|mode={mode}|bytes={}|sha256={}",restored.len(),hash_bytes(&restored));
+    }
+    #[test]
+    fn combined_negative(){
+        use crate::brown_ledger::wiki_brown_contest as brown;
+        let mut controls=0;
+        for n in [12000,12001,19999,20000,20001,28017]{
+            let input=(0..n).map(|i|((i*251+43)%256) as u8).collect::<Vec<_>>();
+            let(m,_)=trained(&input,0);
+            let residual=residual_encode(&input,0,&m);
+            let packed=brown::encode(&residual,true);
+            assert_eq!(combined_inverse("residual-brown",&packed),input);
+            for pos in [0,8,17,packed.len()-1]{
+                let mut changed=packed.clone();changed[pos]^=128;
+                assert!(std::panic::catch_unwind(||combined_inverse("residual-brown",&changed)).is_err());
+                controls+=1;
+            }
+            assert!(std::panic::catch_unwind(||combined_inverse("residual-brown",&packed[..packed.len()-1])).is_err());
+            controls+=1;
+        }
+        println!("COMBINED_NEGATIVE_PASS|roundtrips=6|mutations={controls}");
+    }
     #[test]
     fn encode_candidates(){
         let input=fs::read(std::env::var("WIKI_INPUT").unwrap()).unwrap();
