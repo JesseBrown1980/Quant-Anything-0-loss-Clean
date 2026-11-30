@@ -1,10 +1,5 @@
 name: Enwik10 public-stream GitRAM 20-leaf funnel
 on:
-  pull_request:
-    paths:
-      - 'contest/enwik10-public-source.sh'
-      - 'contest/enwik10-gitram-cell.sh'
-      - '.github/workflows/enwik10-gitram.yml'
   workflow_dispatch:
 permissions:
   contents: read
@@ -13,6 +8,8 @@ concurrency:
   cancel-in-progress: false
 jobs:
   source:
+    # Operator HOLD: no source acquisition or dependent leaf jobs until explicitly re-enabled.
+    if: ${{ false }}
     runs-on: ubuntu-24.04
     timeout-minutes: 180
     steps:
