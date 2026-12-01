@@ -1,0 +1,50 @@
+name: Acer original GNN FNN and alphabet contracts
+on:
+  pull_request:
+    paths:
+      - 'research/acer-contract/**'
+      - '.github/workflows/acer-contract.yml'
+permissions:
+  contents: read
+jobs:
+  audit:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          repository: JesseBrown1980/quants-from-ACER-explained-and-listed
+          ref: 14a2fef308049ccbf76e3e0c4942b85b6b124c28
+          path: acer
+          persist-credentials: false
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          repository: JesseBrown1980/AI-healthCare-project
+          ref: e0048c0ad60705ecb447642f08b14b5c1bde7437
+          path: original-models
+          persist-credentials: false
+          sparse-checkout: backend/anomaly_detector/models
+      - name: Audit exact original architecture source lineage
+        run: |
+          set -euo pipefail
+          cd original-models/backend/anomaly_detector/models
+          test "$(git hash-object gnn_baseline.py)" = 510f78890ec94b113f0610afbade8bafe6ca20e0
+          test "$(git hash-object prototype_gnn.py)" = 99e3087a10ee58e90c0935f5ab63b72fd3cdd07e
+          test "$(git hash-object contrastive_gnn.py)" = 56329e61eb3e6ddb3ee97b46f997dd8dd8c6b39f
+          test "$(git hash-object gsl_gnn.py)" = 886b3b0c0cdbddba983fa8c3ae083c4520d38f0e
+          sha256sum gnn_baseline.py prototype_gnn.py contrastive_gnn.py gsl_gnn.py
+      - name: Audit real checkpoint tensors and exact alphabet identity
+        run: |
+          set -euo pipefail
+          mkdir -p evidence
+          python3 research/acer-contract/audit.py | tee evidence/ACER-CONTRACT.hbp
+          sha256sum acer/alphabet-1024.json acer/models/*.pt > evidence/ACER-SOURCE.sha256
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: acer-original-contract
+          path: evidence/
+          if-no-files-found: error
+          retention-days: 7
