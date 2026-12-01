@@ -1,0 +1,92 @@
+name: Wiki10 recursive Quant floor two
+on:
+  pull_request:
+    paths:
+      - 'research/original-quants/wiki10_recursive_rooms.py'
+      - '.github/workflows/wiki10-recursive-floor.yml'
+permissions:
+  contents: read
+  actions: read
+jobs:
+  source-gate:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 55
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - name: Require verified floor one
+        run: |
+          set -euo pipefail
+          gh run watch 46547067299 --exit-status --interval 30
+          gh run download 46547067299 -n wiki10-function-bank -D bank
+          grep -q 'W10_DIRECT_ROOMS_PASS|source_bytes=10000000000' bank/MANIFEST.hbp
+          grep -q 'restore_sha256=b7419346497fd83c3eb6db5069b6c5f001fd28f6ff3791bbb08c29cd21c6a729' bank/MANIFEST.hbp
+  floor-two:
+    needs: source-gate
+    strategy:
+      fail-fast: false
+      max-parallel: 20
+      matrix:
+        part: ["part-00", "part-01", "part-02", "part-03", "part-04", "part-05", "part-06", "part-07", "part-08", "part-09", "part-10", "part-11", "part-12", "part-13", "part-14", "part-15", "part-16", "part-17", "part-18", "part-19"]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      PART: ${{ matrix.part }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Compile unchanged original codec
+        run: |
+          set -euo pipefail
+          test "$(git hash-object rust/src/main.rs)" = c836e8f0fc478d641c9fee00f38b5be6d5ba20c4
+          rustup toolchain install 1.81.0 --profile minimal --component clippy
+          mkdir -p work
+          rustup run 1.81.0 clippy-driver --edition=2021 -O -F unsafe_code -F clippy::float_arithmetic -F clippy::float_cmp -F clippy::cast_precision_loss rust/src/main.rs -o work/asolaria_codex
+          xz -dc master-key/masterkey.xz > work/key.raw
+          test "$(stat -c%s work/key.raw)" = 33554432
+      - name: Fetch only floor-one Quant pieces, never Wiki10
+        run: |
+          gh run download 46547067299 -n wiki10-quant-$PART -D input/$PART
+      - name: Requant and independently reverse
+        run: python3 research/original-quants/wiki10_recursive_rooms.py "$PART"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: wiki10-f2-${{ matrix.part }}
+          path: derived/
+          retention-days: 7
+          if-no-files-found: error
+          compression-level: 0
+  fan-in:
+    needs: floor-two
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: wiki10-f2-*
+          path: results
+      - name: Account for all twenty decisions
+        run: |
+          python3 - <<'PY'
+          import pathlib
+          paths=sorted(pathlib.Path("results").glob("*/RESULT.hbp"))
+          assert len(paths)==20
+          rows=[dict(x.split("=",1) for x in p.read_text().strip().split("|")[1:]) for p in paths]
+          assert len({r["part"] for r in rows})==20
+          assert all(r["reverse"]=="EXACT" for r in rows)
+          b=sum(int(r["before_bytes"]) for r in rows)
+          c=sum(int(r["candidate_bytes"]) for r in rows)
+          a=sum(int(r["candidate_bytes"])+p.stat().st_size if r["admission"]=="ACCEPT" else int(r["before_bytes"]) for r,p in zip(rows,paths))
+          accepted=sum(r["admission"]=="ACCEPT" for r in rows)
+          s=f"W10_F2_FANIN|parts=20|reverse=EXACT|before_bytes={b}|all_candidate_bytes={c}|selected_bytes={a}|accepted={accepted}|shared_function_bank=UNCHANGED|source_downloads=0|original_floor_retained=1"
+          print(s)
+          pathlib.Path("FANIN.hbp").write_text(s+"\n"+"".join(p.read_text() for p in paths))
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: wiki10-f2-fanin
+          path: FANIN.hbp
+          retention-days: 7
