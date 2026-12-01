@@ -4,6 +4,7 @@ No training, no substitute codec, no model deserialization execution.
 """
 import hashlib,json,pathlib,runpy,sys,struct
 root=pathlib.Path("acer")
+pathlib.Path("work").mkdir(exist_ok=True)
 sys.argv=["extract_weights.py",str(root),"work/weights"]
 env=runpy.run_path("research/gnn-residual/extract_weights.py")
 extract=env["extract"]
