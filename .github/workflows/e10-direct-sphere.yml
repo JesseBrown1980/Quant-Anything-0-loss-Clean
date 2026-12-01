@@ -1,0 +1,74 @@
+name: Wiki10 direct streaming original sphere GGUF
+on:
+  pull_request:
+    paths:
+      - 'research/original-quants/e10_sphere_stream.rs'
+      - '.github/workflows/e10-direct-sphere.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  stream:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Compile original sphere integer port
+        run: |
+          set -euo pipefail
+          rustup toolchain install 1.81.0 --profile minimal --component clippy
+          mkdir -p work derived
+          rustup run 1.81.0 clippy-driver --edition=2021 -O -F unsafe_code -F clippy::float_arithmetic -F clippy::float_cmp -F clippy::cast_precision_loss research/original-quants/e10_sphere_stream.rs -o work/sphere
+      - name: Direct 10GB Wikipedia source to GGUF
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import hashlib,struct,subprocess,time
+          from pathlib import Path
+          N=10_000_000_000
+          URL='https://archive.org/download/enwiki-20180101/enwiki-20180101-pages-articles.xml.bz2'
+          EXPECT='b7419346497fd83c3eb6db5069b6c5f001fd28f6ff3791bbb08c29cd21c6a729'
+          OLD='14a033c63a5d03eecdc205e8f7875ece7985a4d278877b0214980d5b3d675f52'
+          h=hashlib.sha256();n=0;t=time.monotonic_ns()
+          with open('work/cube.counts','wb') as out:
+              net=subprocess.Popen(['curl','--fail','--location','--proto','=https','--proto-redir','=https','--connect-timeout','15','--silent','--show-error',URL],stdout=subprocess.PIPE)
+              dec=subprocess.Popen(['bzip2','-dc'],stdin=net.stdout,stdout=subprocess.PIPE);net.stdout.close()
+              core=subprocess.Popen(['work/sphere'],stdin=subprocess.PIPE,stdout=out)
+              try:
+                  while n<N:
+                      b=dec.stdout.read(min(4*1024*1024,N-n))
+                      if not b:raise RuntimeError('short source')
+                      h.update(b);core.stdin.write(b);n+=len(b)
+                      if n//500_000_000!=(n-len(b))//500_000_000:print('STREAM|bytes='+str(n)+'|elapsed_ns='+str(time.monotonic_ns()-t),flush=True)
+                  core.stdin.close();assert core.wait()==0
+              finally:
+                  for p in (core,dec,net):
+                      if p.poll() is None:p.terminate()
+                      p.wait()
+          digest=h.hexdigest();assert n==N and digest==EXPECT,(n,digest)
+          d=Path('work/cube.counts').read_bytes();span=64**3*8;assert len(d)==21*span
+          def ss(s):
+              b=s.encode();return struct.pack('<Q',len(b))+b
+          def kv(k,v):return ss(k)+struct.pack('<I',8)+ss(v)
+          meta=[('general.architecture','asolaria-wikipedia-sphere'),('general.name','WIKI10-PUBLIC-20180101'),('asolaria.source.url',URL),('asolaria.source.sha256',digest),('asolaria.source.bytes',str(n)),('asolaria.scope','blue-dominant count geometry, source-backed not standalone inverse'),('asolaria.tail.bytes','1')]
+          head=b'GGUF'+struct.pack('<IQQ',3,21,len(meta))+b''.join(kv(k,v) for k,v in meta)
+          for i in range(21):
+              name=f'leaf_{i:02d}' if i<20 else 'whole_tau2'
+              head+=ss(name)+struct.pack('<IQQQIQ',3,64,64,64,27,i*span)
+          head+=bytes((-len(head))%32)
+          blob=head+d;Path('derived/WIKI10-PUBLIC-20180101.gguf').write_bytes(blob)
+          # Independent integer count fan-in check on serialized GGUF data.
+          counts=[list(x[0] for x in struct.iter_unpack('<Q',blob[len(head)+i*span:len(head)+(i+1)*span])) for i in range(21)]
+          assert all(counts[-1][j]==(s if s>=2 else 0) for j in range(64**3) for s in [sum(c[j] for c in counts[:-1])])
+          elapsed=time.monotonic_ns()-t
+          receipt=f'E10_PUBLIC_SPHERE|source_bytes={n}|source_sha256={digest}|historical_match={int(digest==OLD)}|logical_leaves=20|workers=1|gguf_bytes={len(blob)}|gguf_sha256={hashlib.sha256(blob).hexdigest()}|elapsed_ns={elapsed}|50s_target_met={int(elapsed<=50_000_000_000)}|300s_target_met={int(elapsed<=300_000_000_000)}|count_fanin=PASS|raw_persisted=0|original_JL_inverse=NOT_RECOVERED|standalone_body_inverse=NOT_CLAIMED|recursive_shrinking=NOT_RUN'
+          print(receipt,flush=True);Path('derived/RESULT.hbp').write_text(receipt+'\n')
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: wiki10-derived-gguf
+          path: derived/
+          if-no-files-found: error
+          retention-days: 7
