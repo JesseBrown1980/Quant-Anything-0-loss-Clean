@@ -1,0 +1,181 @@
+name: Acer learned glyph synchronized playback
+on:
+  pull_request:
+    paths:
+      - 'research/acer-contract/learned_glyph_*'
+      - '.github/workflows/acer-learned-glyph.yml'
+permissions:
+  contents: read
+  actions: read
+jobs:
+  bank:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          repository: JesseBrown1980/Quant-anything-0-loss
+          ref: b93c03bce3da9ad194842f8a0d5577c576aa22de
+          path: original-glyph
+          persist-credentials: false
+          sparse-checkout: crown-codec/glyph-enwik9
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          repository: JesseBrown1980/quants-from-ACER-explained-and-listed
+          ref: 14a2fef308049ccbf76e3e0c4942b85b6b124c28
+          path: acer
+          persist-credentials: false
+          sparse-checkout: alphabet-1024.json
+          sparse-checkout-cone-mode: false
+      - name: Reuse original glyph and model bank; train only on authenticated prefix
+        run: |
+          set -euo pipefail
+          mkdir -p work
+          test "$(git hash-object original-glyph/crown-codec/glyph-enwik9/glyph_invent.py)" = 16406f725d0e16a2701c7d8026125a5386cd3ae1
+          gh run download 46673900844 -n acer-glyph-native-bank -D work
+          chmod +x work/asolaria_codex
+          xz -dc master-key/masterkey.xz > work/key.raw
+          gh run download 46547067299 -n wiki10-quant-part-00 -D input
+          python3 research/acer-contract/learned_glyph_bank.py | tee work/GLYPH-INVENTION.hbp
+          cp acer/alphabet-1024.json work/
+      - name: Native synchronized learner and reference tokenizer gate
+        run: |
+          set -euo pipefail
+          rustup toolchain install 1.81.0 --profile minimal --component clippy
+          test "$(git hash-object rust/src/main.rs)" = c836e8f0fc478d641c9fee00f38b5be6d5ba20c4
+          test "$(git hash-object research/joined-quant/path2.rs)" = c62cf03000b6dade20362b1baacea429d281e031
+          cp research/gnn-residual/gnn_fixed.rs work/
+          sed 's/^fn main()/fn prior_glyph_main()/' research/acer-contract/glyph_rank.rs > work/prior.rs
+          cat research/acer-contract/sync_prior.rs >> work/prior.rs
+          rustup run 1.81.0 clippy-driver --edition=2021 -O -F unsafe_code -F clippy::float_arithmetic -F clippy::float_cmp -F clippy::cast_precision_loss work/prior.rs -o work/prior
+          work/prior | tee work/PRIOR.hbp
+          cp rust/src/main.rs work/room_core.rs
+          cat research/acer-contract/sync_range.rs >> work/room_core.rs
+          cp research/joined-quant/path2.rs work/
+          sed 's/^fn main()/fn previous_sync_main()/' research/acer-contract/sync_online.rs > work/learned.rs
+          cat research/acer-contract/learned_glyph_sync.rs >> work/learned.rs
+          rustup run 1.81.0 clippy-driver --edition=2021 -O -F unsafe_code -F clippy::float_arithmetic -F clippy::float_cmp -F clippy::cast_precision_loss work/learned.rs -o work/learned
+          work/learned tokenize work/GLYPH-MERGES.bin < work/glyph-smoke.bin > work/tokens
+          cmp work/tokens work/glyph-reference.bin
+          for prior in cold work/NEURAL-PRIOR.bin; do
+            work/learned encode work/GLYPH-MERGES.bin "$prior" < work/glyph-smoke.bin > work/smoke.arc 2> work/e
+            work/learned decode work/GLYPH-MERGES.bin "$prior" < work/smoke.arc > work/back 2> work/d
+            cmp work/back work/glyph-smoke.bin
+            sed 's/phase=encode/phase=decode/' work/e | cmp - work/d
+            python3 -c 'from pathlib import Path;p=Path("work/smoke.arc");b=bytearray(p.read_bytes());b[86]^=1;p.write_bytes(b)'
+            if work/learned decode work/GLYPH-MERGES.bin "$prior" < work/smoke.arc > /dev/null 2>/dev/null; then exit 1; fi
+          done
+          echo 'GLYPH_REFERENCE_GATE|original_tokenizer=EXACT|arms=2|source_restore=EXACT|state_match=2|corrupt_rejected=2' | tee -a work/GLYPH-INVENTION.hbp
+          sha256sum work/GLYPH-MERGES.bin work/NEURAL-PRIOR.bin work/alphabet-1024.json > work/GLYPH-BANK.sha256
+          rm -f work/glyph-smoke.bin work/glyph-reference.bin work/tokens work/back work/smoke.arc
+      - uses: actions/upload-artifact@v4
+        with:
+          name: acer-learned-glyph-bank
+          path: |
+            work/learned
+            work/asolaria_codex
+            work/GLYPH-MERGES.bin
+            work/NEURAL-PRIOR.bin
+            work/alphabet-1024.json
+            work/GLYPH-INVENTION.hbp
+            work/PRIOR.hbp
+            work/GLYPH-BANK.sha256
+          retention-days: 7
+  compare:
+    needs: bank
+    strategy:
+      fail-fast: false
+      max-parallel: 20
+      matrix:
+        part: ["part-00", "part-01", "part-02", "part-03", "part-04", "part-05", "part-06", "part-07", "part-08", "part-09", "part-10", "part-11", "part-12", "part-13", "part-14", "part-15", "part-16", "part-17", "part-18", "part-19"]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      PART: ${{ matrix.part }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: acer-learned-glyph-bank
+          path: work
+      - name: Reuse authenticated source partition and earlier acceptance receipt
+        run: |
+          set -euo pipefail
+          chmod +x work/learned work/asolaria_codex
+          sha256sum -c work/GLYPH-BANK.sha256
+          xz -dc master-key/masterkey.xz > work/key.raw
+          gh run download 46547067299 -n wiki10-quant-$PART -D input
+          gh run download 46700987950 -n acer-sync-fanin -D prior
+      - name: Compare learned alphabet arms with source-free exact replay
+        run: python3 research/acer-contract/learned_glyph_part.py "$PART"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: acer-learned-part-${{ matrix.part }}
+          path: derived/
+          retention-days: 7
+          compression-level: 0
+  fan-in:
+    needs: compare
+    runs-on: ubuntu-24.04
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: acer-learned-part-*
+          path: results
+      - name: Verify every source hash and full storage accounting
+        run: |
+          set -euo pipefail
+          gh run download 46547067299 -n wiki10-function-bank -D original
+          gh run download 46700987950 -n acer-sync-fanin -D prior
+          python3 - <<'PY'
+          from pathlib import Path
+          def fields(s):return dict(x.split("=",1) for x in s.strip().split("|")[1:] if "=" in x)
+          old={f"part-{int(r['part']):02d}":r for r in [fields(l) for l in Path("original/MANIFEST.hbp").read_text().splitlines() if l.startswith("W10_PART|")]}
+          paths=sorted(Path("results").glob("*/RESULT.hbp"))
+          assert len(paths)==len(old)==20
+          arms={k:[] for k in ("learned-n0","learned-n1")}
+          selected=0;previous=0;accepted=0;seen=set();dicts=set()
+          for p in paths:
+              lines=p.read_text().splitlines();assert len(lines)==3
+              rows=[fields(l) for l in lines[:2]];s=fields(lines[2]);part=s["part"]
+              assert part not in seen and part in old;seen.add(part)
+              assert {r["arm"] for r in rows}==set(arms)
+              for r in rows:
+                  assert r["part"]==part and r["raw_sha256"]==old[part]["raw_sha256"] and int(r["raw_bytes"])==500000000
+                  assert r["reverse"]=="EXACT" and r["updates_stored"]=="0"
+                  dicts.add(r["dictionary_sha256"]);arms[r["arm"]].append(r)
+              before=int(s["previous_selected_bytes"]);previous+=before
+              cost=int(s["selected_cost_before_receipt"])
+              if s["winner"]!="PREVIOUS":
+                  assert cost+p.stat().st_size<before
+                  accepted+=1;selected+=cost+p.stat().st_size
+              else:selected+=before
+          assert len(dicts)==1
+          oldseal=fields(Path("prior/SYNC-FANIN.hbp").read_text().splitlines()[0])
+          assert previous==int(oldseal["selected_bytes"])
+          for arm,rows in arms.items():
+              assert sum(int(r["raw_bytes"]) for r in rows)==10000000000
+              heldout=[r for r in rows if r["part"]!="part-00"]
+              print(f"GLYPH_SYNC_ARM|arm={arm}|raw_bytes=10000000000|symbols={sum(int(r['symbols']) for r in rows)}|archive_bytes={sum(int(r['archive_bytes']) for r in rows)}|decoder_dictionary_prior_charge={sum(int(r['decoder_dictionary_prior_charge']) for r in rows)}|heldout_source_bytes=9500000000|heldout_archive_bytes={sum(int(r['archive_bytes']) for r in heldout)}|reverse=EXACT|state_match=20")
+          seal=f"GLYPH_SYNC_FANIN|raw_bytes=10000000000|arms=2|exact_part_arm_replays=40|previous_selected_bytes={previous}|selected_bytes={selected}|newly_accepted={accepted}|updates_stored=0|learned_merges=768|train_bytes=10000000|holdout_parts=19|scope=PARTITION_LOCAL_STATE_FRAME_LOCAL_TOKENIZER"
+          print(seal)
+          Path("GLYPH-SYNC-FANIN.hbp").write_text(seal+"\n"+"".join(p.read_text() for p in paths))
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: acer-learned-glyph-fanin
+          path: GLYPH-SYNC-FANIN.hbp
+          retention-days: 7
