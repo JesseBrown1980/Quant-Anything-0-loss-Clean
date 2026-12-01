@@ -47,4 +47,4 @@ for m in g["WORD_RE"].finditer(test):tokens.extend(g["tokenize_word"](m.group(),
 assert b"".join(exp[x] for x in tokens)==test
 (work/"glyph-smoke.bin").write_bytes(test)
 (work/"glyph-reference.bin").write_bytes(struct.pack("<"+"H"*len(tokens),*tokens))
-print(f"GLYPH_INVENTION|source_part=00|train_bytes={len(sample)}|source_sha256={old['raw_sha256']}|train_sha256={hashlib.sha256(sample).hexdigest()}|merges={len(merges)}|alphabet=1024|dictionary_bytes={len(wire)}|dictionary_sha256={hashlib.sha256(wire).hexdigest()}|max_expansion_bytes={max(map(len,exp))}|reference_tokens={len(tokens)}|raw_persisted=0")
+print(f"GLYPH_INVENTION|source_part=00|train_bytes={len(sample)}|source_sha256={old['raw_sha256']}|train_sha256={hashlib.sha256(sample).hexdigest()}|merges={len(merges)}|alphabet=1024|dictionary_bytes={len(wire)}|dictionary_sha256={hashlib.sha256(wire).hexdigest()}|max_expansion_bytes={max(map(len,exp))}|reference_tokens={len(tokens)}|raw_archive=0|ephemeral_smoke_bytes={len(test)}")
