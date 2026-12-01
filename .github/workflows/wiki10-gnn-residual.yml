@@ -1,0 +1,131 @@
+name: Wiki10 frozen trained L4 residual ranking
+on:
+  pull_request:
+    paths:
+      - 'research/gnn-residual/**'
+      - '.github/workflows/wiki10-gnn-residual.yml'
+permissions:
+  contents: read
+  actions: read
+jobs:
+  model-and-native-gate:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          repository: JesseBrown1980/quants-from-ACER-explained-and-listed
+          ref: 14a2fef308049ccbf76e3e0c4942b85b6b124c28
+          path: acer
+          persist-credentials: false
+      - name: Verify nine checkpoints and convert two L4 banks
+        run: |
+          set -euo pipefail
+          mkdir -p work/weights work/checkpoints
+          python3 research/gnn-residual/extract_weights.py acer work/weights | tee work/MODEL-BANK.hbp
+          cp acer/models/*.pt work/checkpoints/
+      - name: Compile native integer adaptation with original coder and Quant8
+        run: |
+          set -euo pipefail
+          test "$(git hash-object rust/src/main.rs)" = c836e8f0fc478d641c9fee00f38b5be6d5ba20c4
+          test "$(git hash-object research/joined-quant/main.rs)" = 127df32db37bacc5ef9610bf8fd226014927c50d
+          test "$(git hash-object research/joined-quant/path2.rs)" = c62cf03000b6dade20362b1baacea429d281e031
+          test "$(git hash-object research/joined-quant/omega_operator_catalog.rs)" = 1535e158b21b1c2b9ece4dce84e0e9779498ec19
+          rustup toolchain install 1.81.0 --profile minimal --component clippy
+          cp research/joined-quant/{path2.rs,omega_operator_catalog.rs} work/
+          sed 's/^fn main()/fn joined_main()/' research/joined-quant/main.rs > work/main.rs
+          cat research/gnn-residual/experiment.rs >> work/main.rs
+          cp rust/src/main.rs work/room_core.rs
+          cat research/gnn-residual/room_wrapper.rs >> work/room_core.rs
+          cp research/gnn-residual/gnn_fixed.rs work/
+          rustup run 1.81.0 clippy-driver --edition=2021 -O -F unsafe_code -F clippy::float_arithmetic -F clippy::float_cmp -F clippy::cast_precision_loss work/main.rs -o work/gnn
+          rustup run 1.81.0 clippy-driver --edition=2021 -O -F unsafe_code -F clippy::float_arithmetic -F clippy::float_cmp -F clippy::cast_precision_loss rust/src/main.rs -o work/asolaria_codex
+          xz -dc master-key/masterkey.xz > work/key.raw
+          python3 -c 'import sys;sys.stdout.buffer.write(bytes(range(256))*1024)' > work/smoke.bin
+          work/gnn encode work/key.raw work/weights/gslgnn_w9_3_seq47.pt.q16 work/weights/gslgnn_w9_3_seq47_v2.pt.q16 < work/smoke.bin > work/smoke.arc
+          work/gnn decode work/key.raw < work/smoke.arc > work/smoke.back
+          cmp work/smoke.bin work/smoke.back
+      - uses: actions/upload-artifact@v4
+        with:
+          name: trained-l4-native-bank
+          path: |
+            work/gnn
+            work/asolaria_codex
+            work/weights/
+            work/checkpoints/
+            work/MODEL-BANK.hbp
+          retention-days: 7
+  compare:
+    needs: model-and-native-gate
+    strategy:
+      fail-fast: false
+      max-parallel: 20
+      matrix:
+        part: ["part-00", "part-01", "part-02", "part-03", "part-04", "part-05", "part-06", "part-07", "part-08", "part-09", "part-10", "part-11", "part-12", "part-13", "part-14", "part-15", "part-16", "part-17", "part-18", "part-19"]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      PART: ${{ matrix.part }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: trained-l4-native-bank
+          path: work
+      - name: Restore verified original room source
+        run: |
+          set -euo pipefail
+          chmod +x work/gnn work/asolaria_codex
+          xz -dc master-key/masterkey.xz > work/key.raw
+          gh run download 46547067299 -n wiki10-quant-$PART -D input
+      - name: Measure original checkpoint ranking against actual coded residual bytes
+        run: python3 research/gnn-residual/run_part.py "$PART"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: gnn-wiki10-${{ matrix.part }}
+          path: derived/
+          if-no-files-found: error
+          retention-days: 7
+          compression-level: 0
+  fan-in:
+    needs: compare
+    runs-on: ubuntu-24.04
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: gnn-wiki10-*
+          path: results
+      - name: Full source identity and byte ledger
+        run: |
+          gh run download 46547067299 -n wiki10-function-bank -D prior
+          python3 - <<'PY'
+          from pathlib import Path
+          def fields(s):return dict(x.split("=",1) for x in s.strip().split("|")[1:] if "=" in x)
+          old={f"part-{int(r['part']):02d}":r for r in [fields(l) for l in Path("prior/MANIFEST.hbp").read_text().splitlines() if l.startswith("W10_PART|")]}
+          paths=sorted(Path("results").glob("*/RESULT.hbp"))
+          rows=[fields(p.read_text()) for p in paths]
+          assert len(rows)==len(old)==20 and {r["part"] for r in rows}==set(old)
+          assert all(r["reverse"]=="EXACT" and r["raw_sha256"]==old[r["part"]]["raw_sha256"] and r["raw_bytes"]==old[r["part"]]["raw_bytes"] for r in rows)
+          def total(k):return sum(int(r[k]) for r in rows)
+          assert total("raw_bytes")==10000000000
+          assert all(int(r["oracle_bytes"])<=int(r["gate_bytes"])<=int(r["identity_bytes"]) for r in rows)
+          selected=sum(int(r["gate_bytes"])+int(r["new_bank_charge"])+p.stat().st_size if r["admission"]=="ACCEPT" else int(r["baseline_bytes"]) for r,p in zip(rows,paths))
+          keys=["frames","baseline_bytes","identity_bytes","quant_rank_bytes","l4_v1_rank_bytes","l4_v2_rank_bytes","oracle_bytes","gate_bytes","quant_oracle_hits","l4_v1_oracle_hits","l4_v2_oracle_hits","gate_oracle_hits","v1_all_ties","v2_all_ties"]
+          s="GNN_FANIN|raw_bytes=10000000000|parts=20|reverse=EXACT|source_hashes=MATCH_PRIOR_WIKI10|"+ "|".join(f"{k}={total(k)}" for k in keys)+f"|selected_bytes={selected}|accepted={sum(r['admission']=='ACCEPT' for r in rows)}|l4_models=2|all_checkpoint_hashes=9|G3=WITHHELD|new_training=NOT_RUN|source_downloads=0|arithmetic=Q16_NOT_PYTORCH_PARITY"
+          print(s)
+          Path("GNN-FANIN.hbp").write_text(s+"\n"+"".join(p.read_text() for p in paths))
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: gnn-wiki10-fanin
+          path: GNN-FANIN.hbp
+          retention-days: 7
