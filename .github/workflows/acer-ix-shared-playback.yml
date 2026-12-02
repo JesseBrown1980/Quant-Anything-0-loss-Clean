@@ -1,0 +1,96 @@
+name: Wiki10 shared IX package and independent playback
+on:
+  pull_request:
+    paths:
+      - 'research/acer-contract/ix_shared_playback.py'
+      - '.github/workflows/acer-ix-shared-playback.yml'
+permissions:
+  contents: read
+  actions: read
+jobs:
+  parts:
+    strategy:
+      fail-fast: false
+      max-parallel: 20
+      matrix:
+        part: ["part-00", "part-01", "part-02", "part-03", "part-04", "part-05", "part-06", "part-07", "part-08", "part-09", "part-10", "part-11", "part-12", "part-13", "part-14", "part-15", "part-16", "part-17", "part-18", "part-19"]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      PART: ${{ matrix.part }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Authenticate bank and selected training-only catalog
+        run: |
+          set -euo pipefail
+          gh run download 46926623265 -n acer-ix-native-bank -D work
+          sha256sum -c work/GLYPH-BANK.sha256
+          chmod +x work/ix work/asolaria_codex
+          gh run download 46938481099 -n acer-ix-gain-selection -D gain
+          cmp gain/IX-GAIN.bin work/IX-CONTROL.bin
+          gh run download 46926623265 -n acer-ix-fanin -D prior
+          gh run download 46547067299 -n wiki10-quant-$PART -D input
+          xz -dc master-key/masterkey.xz > work/key.raw
+          python3 research/acer-contract/ix_shared_playback.py part "$PART"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: shared-${{ matrix.part }}
+          path: derived/
+          retention-days: 1
+          compression-level: 0
+  package:
+    needs: parts
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: shared-part-*
+          path: parts
+      - name: Build and measure actual standalone shared package
+        run: |
+          set -euo pipefail
+          gh run download 46926623265 -n acer-ix-native-bank -D work
+          sha256sum -c work/GLYPH-BANK.sha256
+          gh run download 46926623265 -n acer-ix-fanin -D prior
+          python3 research/acer-contract/ix_shared_playback.py pack
+      - uses: actions/upload-artifact@v4
+        with:
+          name: wiki10-shared-playback-package
+          path: |
+            wiki10-shared.tar
+            IX-SHARED-PACK.json
+          retention-days: 7
+          compression-level: 0
+  independent-playback:
+    needs: package
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+          sparse-checkout: research/acer-contract/ix_shared_playback.py
+          sparse-checkout-cone-mode: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: wiki10-shared-playback-package
+      - name: Reconstruct all partitions from package alone
+        run: |
+          set -euo pipefail
+          python3 research/acer-contract/ix_shared_playback.py replay wiki10-shared.tar IX-SHARED-PACK.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: wiki10-shared-independent-acceptance
+          path: IX-SHARED-ACCEPT.json
+          retention-days: 7
