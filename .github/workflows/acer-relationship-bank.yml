@@ -1,0 +1,164 @@
+name: Acer frozen relationship bank Wiki10
+on:
+  pull_request:
+    paths:
+      - 'research/acer-contract/relationship_*'
+      - '.github/workflows/acer-relationship-bank.yml'
+permissions:
+  contents: read
+  actions: read
+jobs:
+  bank:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          repository: JesseBrown1980/quants-from-ACER-explained-and-listed
+          ref: 3be1982805d9ec703653c7d76ffff83f91fb1ee5
+          path: acer
+          persist-credentials: false
+          sparse-checkout: data/tuple-engines.hbp
+          sparse-checkout-cone-mode: false
+      - name: Reproduce sparse relationship bank
+        run: |
+          set -euo pipefail
+          mkdir -p work
+          gh run download 46895064782 -n acer-frozen-growth-bank -D work
+          sha256sum -c work/GLYPH-BANK.sha256
+          chmod +x work/asolaria_codex
+          gh run download 46547067299 -n wiki10-quant-part-00 -D input-00
+          xz -dc master-key/masterkey.xz > work/key.raw
+          test "$(git hash-object research/acer-contract/context_mixer.rs)" = 85ef4d15f084896661076044dbc625decc952d4d
+          test "$(git hash-object research/acer-contract/learned_glyph_sync.rs)" = 7dc2ed9da11bf9eedafdb233e77b387323fa8d05
+          test "$(git hash-object rust/src/main.rs)" = c836e8f0fc478d641c9fee00f38b5be6d5ba20c4
+          test "$(git hash-object research/joined-quant/path2.rs)" = c62cf03000b6dade20362b1baacea429d281e031
+          rustup toolchain install 1.81.0 --profile minimal --component clippy
+          cp rust/src/main.rs work/room_core.rs
+          cat research/acer-contract/sync_range.rs >> work/room_core.rs
+          cp research/joined-quant/path2.rs work/
+          sed 's/^fn main()/fn previous_sync_main()/' research/acer-contract/sync_online.rs > work/relationship.rs
+          cat research/acer-contract/context_mixer.rs research/acer-contract/relationship_bank.rs >> work/relationship.rs
+          python3 research/acer-contract/relationship_build.py
+          rustup run 1.81.0 clippy-driver --edition=2021 -O -F unsafe_code -F clippy::float_arithmetic -F clippy::float_cmp -F clippy::cast_precision_loss work/relationship.rs -o work/relationship
+          python3 research/acer-contract/relationship_train.py
+          sha256sum work/FROZEN-MERGES.bin work/alphabet-1024.json work/relationship work/asolaria_codex work/RELATIONSHIPS.bin work/RELATIONSHIPS.bin.hbp > work/GLYPH-BANK.sha256
+          python3 -c 'import sys;sys.stdout.buffer.write(bytes(range(256))*260)' > work/smoke
+          work/relationship encode work/FROZEN-MERGES.bin work/RELATIONSHIPS.bin < work/smoke > work/smoke.arc 2> work/e
+          work/relationship decode work/FROZEN-MERGES.bin work/RELATIONSHIPS.bin < work/smoke.arc > work/back 2> work/d
+          cmp work/back work/smoke
+          sed 's/phase=encode/phase=decode/' work/e | cmp - work/d
+          python3 -c 'from pathlib import Path;b=bytearray(Path("work/RELATIONSHIPS.bin").read_bytes());b[8]^=1;Path("work/wrong.bin").write_bytes(b)'
+          if work/relationship decode work/FROZEN-MERGES.bin work/wrong.bin < work/smoke.arc >/dev/null 2>/dev/null; then exit 1; fi
+          echo 'REL_SMOKE|source=EXACT|state=EXACT|wrong_dictionary_binding=REJECTED|decoder_seed_bytes=0'
+      - uses: actions/upload-artifact@v4
+        with:
+          name: acer-relationship-bank
+          path: |
+            work/relationship
+            work/asolaria_codex
+            work/FROZEN-MERGES.bin
+            work/alphabet-1024.json
+            work/GLYPH-BANK.sha256
+            work/RELATIONSHIPS.bin
+            work/RELATIONSHIPS.bin.hbp
+          retention-days: 7
+  compare:
+    needs: bank
+    strategy:
+      fail-fast: false
+      max-parallel: 20
+      matrix:
+        part: ["part-00", "part-01", "part-02", "part-03", "part-04", "part-05", "part-06", "part-07", "part-08", "part-09", "part-10", "part-11", "part-12", "part-13", "part-14", "part-15", "part-16", "part-17", "part-18", "part-19"]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      PART: ${{ matrix.part }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: acer-relationship-bank
+          path: work
+      - name: Reuse authenticated source partition and earlier acceptance receipt
+        run: |
+          set -euo pipefail
+          chmod +x work/relationship work/asolaria_codex
+          sha256sum -c work/GLYPH-BANK.sha256
+          xz -dc master-key/masterkey.xz > work/key.raw
+          gh run download 46547067299 -n wiki10-quant-$PART -D input
+          gh run download 46895064782 -n acer-frozen-growth-fanin -D prior
+      - name: Compare learned alphabet arms with source-free exact replay
+        run: python3 research/acer-contract/relationship_part.py "$PART"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: acer-relationship-part-${{ matrix.part }}
+          path: derived/
+          retention-days: 7
+          compression-level: 0
+  fan-in:
+    needs: compare
+    runs-on: ubuntu-24.04
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: acer-relationship-part-*
+          path: results
+      - name: Verify every source hash and full storage accounting
+        run: |
+          set -euo pipefail
+          gh run download 46547067299 -n wiki10-function-bank -D original
+          gh run download 46895064782 -n acer-frozen-growth-fanin -D prior
+          python3 - <<'PY'
+          from pathlib import Path
+          def fields(s):return dict(x.split("=",1) for x in s.strip().split("|")[1:] if "=" in x)
+          old={f"part-{int(r['part']):02d}":r for r in [fields(l) for l in Path("original/MANIFEST.hbp").read_text().splitlines() if l.startswith("W10_PART|")]}
+          paths=sorted(Path("results").glob("*/RESULT.hbp"))
+          assert len(paths)==len(old)==20
+          arms={k:[] for k in ("frozen-relationship",)}
+          selected=0;previous=0;accepted=0;seen=set();dicts=set();banks=set();states=set()
+          for p in paths:
+              lines=p.read_text().splitlines();assert len(lines)==2
+              rows=[fields(lines[0])];s=fields(lines[1]);part=s["part"]
+              assert part not in seen and part in old;seen.add(part)
+              assert {r["arm"] for r in rows}==set(arms)
+              for r in rows:
+                  assert r["part"]==part and r["raw_sha256"]==old[part]["raw_sha256"] and int(r["raw_bytes"])==500000000
+                  assert r["reverse"]=="EXACT" and r["updates_stored"]=="0"
+                  assert r["decoder_seed_bytes"]=="0"
+                  dicts.add(r["dictionary_sha256"]);banks.add(r["bank_sha256"]);states.add(r["initial_state_sha256"]);arms[r["arm"]].append(r)
+              before=int(s["previous_selected_bytes"]);previous+=before
+              cost=int(s["selected_cost_before_receipt"])
+              if s["winner"]!="PREVIOUS":
+                  assert cost+p.stat().st_size<before
+                  accepted+=1;selected+=cost+p.stat().st_size
+              else:selected+=before
+          assert len(dicts)==len(banks)==len(states)==1
+          oldseal=fields(Path("prior/FROZEN-FANIN.hbp").read_text().splitlines()[0])
+          assert previous==int(oldseal["selected_bytes"])
+          for arm,rows in arms.items():
+              assert sum(int(r["raw_bytes"]) for r in rows)==10000000000
+              heldout=[r for r in rows if r["part"]!="part-00"]
+              print(f"REL_ARM|arm={arm}|raw_bytes=10000000000|symbols={sum(int(r['symbols']) for r in rows)}|archive_bytes={sum(int(r['archive_bytes']) for r in rows)}|decoder_dictionary_prior_charge={sum(int(r['decoder_dictionary_prior_charge']) for r in rows)}|heldout_source_bytes=9500000000|heldout_archive_bytes={sum(int(r['archive_bytes']) for r in heldout)}|cold_archive_bytes={sum(int(r['cold_archive_bytes']) for r in rows)}|cold_cost={sum(int(r['cold_cost']) for r in rows)}|reverse=EXACT|state_match=20")
+          seal=f"REL_FANIN|raw_bytes=10000000000|arms=1|exact_part_arm_replays=20|previous_selected_bytes={previous}|selected_bytes={selected}|newly_accepted={accepted}|updates_stored=0|learned_merges=768|train_bytes=10000000|holdout_parts=19|scope=PARTITION_LOCAL_STATE_FRAME_LOCAL_TOKENIZER|dictionary=FROZEN_NINE_EXPOSURE_GROWTH|decoder_seed_bytes=0|prediction_state=SPARSE_FROZEN"
+          print(seal)
+          Path("REL-FANIN.hbp").write_text(seal+"\n"+"".join(p.read_text() for p in paths))
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: acer-relationship-fanin
+          path: REL-FANIN.hbp
+          retention-days: 7
