@@ -1,0 +1,47 @@
+name: Acer reverse gain provenance and integer grid gate
+on:
+  pull_request:
+    paths:
+      - 'research/acer-contract/reverse_gain_grid.rs'
+      - '.github/workflows/acer-reverse-gain-grid.yml'
+permissions:
+  contents: read
+jobs:
+  provenance:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          repository: JesseBrown1980/quants-from-ACER-explained-and-listed
+          ref: 4976175a031103e79ec986f4126b5eec4aeb4d85
+          path: acer
+          persist-credentials: false
+          lfs: true
+      - name: Authenticate published checkpoint bytes and scorer lineage
+        run: |
+          set -euo pipefail
+          test "$(git hash-object acer/asolaria-score.mjs)" = cf37f7d5c9c48a6151d408de1d03463dcea8d172
+          test "$(git hash-object acer/data/checkpoints.hbp)" = aa2dca17ad2791324ce6aed87368094c478fe34c
+          python3 - <<'PY'
+          import hashlib
+          from pathlib import Path
+          rows=[dict(f.split("=",1) for f in line.split("|")[1:]) for line in Path("acer/data/checkpoints.hbp").read_text().splitlines() if line.startswith("CHECKPOINT|")]
+          assert len(rows)==9 and len({r["name"] for r in rows})==9
+          unique={}
+          for r in rows:
+              b=(Path("acer/models")/r["name"]).read_bytes()
+              assert len(b)==int(r["bytes"])
+              assert hashlib.sha256(b).hexdigest()==r["sha256"]
+              unique[r["sha256"]]=len(b)
+          assert len(unique)==7
+          print(f"ACER_CHECKPOINTS|entries=9|unique={len(unique)}|total_bytes={sum(int(r['bytes']) for r in rows)}|unique_bytes={sum(unique.values())}|sha256=PASS|inference=NOT_RUN")
+          PY
+      - name: Verify integer adapter on pinned toolchain without Node
+        run: |
+          set -euo pipefail
+          rustup toolchain install 1.81.0 --profile minimal --component clippy
+          rustup run 1.81.0 clippy-driver --edition=2021 -O -F unsafe_code -F clippy::float_arithmetic -F clippy::float_cmp -F clippy::cast_precision_loss research/acer-contract/reverse_gain_grid.rs -o reverse-gain-grid
+          ./reverse-gain-grid
