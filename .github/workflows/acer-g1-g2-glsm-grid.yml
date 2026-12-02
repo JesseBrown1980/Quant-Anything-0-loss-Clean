@@ -1,0 +1,40 @@
+name: Recover original G1 G2 GLSM integer primitives
+on:
+  pull_request:
+    paths:
+      - 'research/acer-contract/g1_g2_glsm_grid.rs'
+      - '.github/workflows/acer-g1-g2-glsm-grid.yml'
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          repository: JesseBrown1980/Asolaria-fnns-trained-and-reverse-gnns-many
+          ref: c4b2458c88358c46155d3b308c594f9991720847
+          path: original
+          persist-credentials: false
+          sparse-checkout: |
+            src/planes/gnn-edge-mining.mjs
+            src/planes/gnn-forward-genius.mjs
+            src/planes/glsm.mjs
+          sparse-checkout-cone-mode: false
+      - name: Authenticate original source and verify pure integer primitives
+        run: |
+          set -euo pipefail
+          test "$(git hash-object original/src/planes/gnn-edge-mining.mjs)" = 482c6a9ebd21935ee2585820a97ecae57b42b4b8
+          test "$(git hash-object original/src/planes/gnn-forward-genius.mjs)" = 0b1673c52048c4c7212e8e9a0e2cabb33429b1bb
+          test "$(git hash-object original/src/planes/glsm.mjs)" = 9006f5cca08fab56c906bb67237e17974090cfe8
+          rustup toolchain install 1.81.0 --profile minimal --component clippy
+          rustup run 1.81.0 clippy-driver --edition=2021 -O -F unsafe_code -F clippy::float_arithmetic -F clippy::float_cmp -F clippy::cast_precision_loss research/acer-contract/g1_g2_glsm_grid.rs -o planes-grid
+          ./planes-grid | tee ACER-PLANES.hbp
+      - uses: actions/upload-artifact@v4
+        with:
+          name: acer-original-plane-grid-receipt
+          path: ACER-PLANES.hbp
+          retention-days: 7
