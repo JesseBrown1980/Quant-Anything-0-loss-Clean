@@ -1,0 +1,177 @@
+name: Acer IX two-level indexed chain language Wiki10
+on:
+  pull_request:
+    paths:
+      - 'research/acer-contract/ix_*'
+      - '.github/workflows/acer-ix-chain.yml'
+permissions:
+  contents: read
+  actions: read
+jobs:
+  bank:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          repository: JesseBrown1980/quants-from-ACER-explained-and-listed
+          ref: 3be1982805d9ec703653c7d76ffff83f91fb1ee5
+          path: acer
+          persist-credentials: false
+          sparse-checkout: data/tuple-engines.hbp
+          sparse-checkout-cone-mode: false
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          repository: JesseBrown1980/IX-chain-ORIGINAL-index-language-ACER-SEAT
+          ref: 75815652e821d7e2f021cdc3f538917029aa8e0b
+          path: original-ix
+          persist-credentials: false
+          sparse-checkout: docs/ACER-IX-ORIGINAL-INDEX-LANGUAGE-2026-07-05.md
+          sparse-checkout-cone-mode: false
+      - name: Build and freeze an IX catalog
+        run: |
+          set -euo pipefail
+          mkdir -p work
+          test "$(git hash-object original-ix/docs/ACER-IX-ORIGINAL-INDEX-LANGUAGE-2026-07-05.md)" = 3adeed16879a58fded1664f0b11f9bf9f1d93695
+          test "$(git hash-object acer/data/tuple-engines.hbp)" = b3399490d9d99bd96b09c3f1577ad2bed67bc2c3
+          gh run download 46895064782 -n acer-frozen-growth-bank -D work
+          sha256sum -c work/GLYPH-BANK.sha256
+          chmod +x work/asolaria_codex
+          gh run download 46547067299 -n wiki10-quant-part-00 -D input-00
+          xz -dc master-key/masterkey.xz > work/key.raw
+          test "$(git hash-object research/acer-contract/context_mixer.rs)" = 85ef4d15f084896661076044dbc625decc952d4d
+          test "$(git hash-object research/acer-contract/learned_glyph_sync.rs)" = 7dc2ed9da11bf9eedafdb233e77b387323fa8d05
+          test "$(git hash-object rust/src/main.rs)" = c836e8f0fc478d641c9fee00f38b5be6d5ba20c4
+          test "$(git hash-object research/joined-quant/path2.rs)" = c62cf03000b6dade20362b1baacea429d281e031
+          rustup toolchain install 1.81.0 --profile minimal --component clippy
+          cp rust/src/main.rs work/room_core.rs
+          cat research/acer-contract/sync_range.rs >> work/room_core.rs
+          cp research/joined-quant/path2.rs work/
+          sed 's/^fn main()/fn previous_sync_main()/' research/acer-contract/sync_online.rs > work/ix.rs
+          python3 research/acer-contract/ix_build.py
+          rustup run 1.81.0 clippy-driver --edition=2021 -O -F unsafe_code -F clippy::float_arithmetic -F clippy::float_cmp -F clippy::cast_precision_loss work/ix.rs -o work/ix
+          python3 research/acer-contract/ix_train.py
+          sha256sum work/FROZEN-MERGES.bin work/alphabet-1024.json work/ix work/asolaria_codex work/IX.bin work/IX-CONTROL.bin work/IX.hbp > work/GLYPH-BANK.sha256
+          python3 -c 'import sys;sys.stdout.buffer.write((b"the learned chain vocabulary repeats across words. "*2048)+bytes(range(256))*260)' > work/smoke
+          for bank in work/IX.bin work/IX-CONTROL.bin; do
+            work/ix encode work/FROZEN-MERGES.bin "$bank" < work/smoke > work/smoke.arc 2> work/e
+            work/ix decode work/FROZEN-MERGES.bin "$bank" < work/smoke.arc > work/back 2> work/d
+            cmp work/back work/smoke
+            sed 's/phase=encode/phase=decode/' work/e | cmp - work/d
+            python3 -c 'from pathlib import Path;b=bytearray(Path("work/smoke.arc").read_bytes());b[40]^=1;Path("work/wrong.arc").write_bytes(b)'
+            if work/ix decode work/FROZEN-MERGES.bin "$bank" < work/wrong.arc >/dev/null 2>/dev/null; then exit 1; fi
+          done
+          echo 'IX_SMOKE|exact=2|state_match=2|wrong_catalog_hash_rejected=2|decoder_seed_bytes=0'
+      - uses: actions/upload-artifact@v4
+        with:
+          name: acer-ix-native-bank
+          path: |
+            work/ix
+            work/asolaria_codex
+            work/FROZEN-MERGES.bin
+            work/alphabet-1024.json
+            work/GLYPH-BANK.sha256
+            work/IX.bin
+            work/IX-CONTROL.bin
+            work/IX.hbp
+          retention-days: 7
+  compare:
+    needs: bank
+    strategy:
+      fail-fast: false
+      max-parallel: 20
+      matrix:
+        part: ["part-00", "part-01", "part-02", "part-03", "part-04", "part-05", "part-06", "part-07", "part-08", "part-09", "part-10", "part-11", "part-12", "part-13", "part-14", "part-15", "part-16", "part-17", "part-18", "part-19"]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      PART: ${{ matrix.part }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: acer-ix-native-bank
+          path: work
+      - name: Reuse authenticated source partition and earlier acceptance receipt
+        run: |
+          set -euo pipefail
+          chmod +x work/ix work/asolaria_codex
+          sha256sum -c work/GLYPH-BANK.sha256
+          xz -dc master-key/masterkey.xz > work/key.raw
+          gh run download 46547067299 -n wiki10-quant-$PART -D input
+          gh run download 46899483137 -n acer-relationship-fanin -D prior
+      - name: Compare learned alphabet arms with source-free exact replay
+        run: python3 research/acer-contract/ix_part.py "$PART"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: acer-ix-part-${{ matrix.part }}
+          path: derived/
+          retention-days: 7
+          compression-level: 0
+  fan-in:
+    needs: compare
+    runs-on: ubuntu-24.04
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: acer-ix-part-*
+          path: results
+      - name: Verify every source hash and full storage accounting
+        run: |
+          set -euo pipefail
+          gh run download 46547067299 -n wiki10-function-bank -D original
+          gh run download 46899483137 -n acer-relationship-fanin -D prior
+          python3 - <<'PY'
+          from pathlib import Path
+          def fields(s):return dict(x.split("=",1) for x in s.strip().split("|")[1:] if "=" in x)
+          old={f"part-{int(r['part']):02d}":r for r in [fields(l) for l in Path("original/MANIFEST.hbp").read_text().splitlines() if l.startswith("W10_PART|")]}
+          paths=sorted(Path("results").glob("*/RESULT.hbp"))
+          assert len(paths)==len(old)==20
+          arms={k:[] for k in ("ix-control","ix-chain")}
+          selected=0;previous=0;accepted=0;seen=set();dicts=set();banks={k:set() for k in arms}
+          for p in paths:
+              lines=p.read_text().splitlines();assert len(lines)==3
+              rows=[fields(l) for l in lines[:2]];s=fields(lines[2]);part=s["part"]
+              assert part not in seen and part in old;seen.add(part)
+              assert {r["arm"] for r in rows}==set(arms)
+              for r in rows:
+                  assert r["part"]==part and r["raw_sha256"]==old[part]["raw_sha256"] and int(r["raw_bytes"])==500000000
+                  assert r["reverse"]=="EXACT" and r["updates_stored"]=="0"
+                  assert r["decoder_seed_bytes"]=="0"
+                  dicts.add(r["dictionary_sha256"]);banks[r["arm"]].add(r["bank_sha256"]);arms[r["arm"]].append(r)
+              before=int(s["previous_selected_bytes"]);previous+=before
+              cost=int(s["selected_cost_before_receipt"])
+              if s["winner"]!="PREVIOUS":
+                  assert cost+p.stat().st_size<before
+                  accepted+=1;selected+=cost+p.stat().st_size
+              else:selected+=before
+          assert len(dicts)==1 and all(len(b)==1 for b in banks.values())
+          assert banks['ix-control']!=banks['ix-chain']
+          oldseal=fields(Path("prior/REL-FANIN.hbp").read_text().splitlines()[0])
+          assert previous==int(oldseal["selected_bytes"])
+          for arm,rows in arms.items():
+              assert sum(int(r["raw_bytes"]) for r in rows)==10000000000
+              heldout=[r for r in rows if r["part"]!="part-00"]
+              print(f"IX_ARM|arm={arm}|raw_bytes=10000000000|symbols={sum(int(r['symbols']) for r in rows)}|archive_bytes={sum(int(r['archive_bytes']) for r in rows)}|decoder_dictionary_prior_charge={sum(int(r['decoder_dictionary_prior_charge']) for r in rows)}|heldout_source_bytes=9500000000|heldout_archive_bytes={sum(int(r['archive_bytes']) for r in heldout)}|reverse=EXACT|state_match=20")
+          seal=f"IX_FANIN|raw_bytes=10000000000|arms=2|exact_part_arm_replays=40|previous_selected_bytes={previous}|selected_bytes={selected}|newly_accepted={accepted}|updates_stored=0|learned_merges=768|train_bytes=10000000|holdout_parts=19|scope=PARTITION_LOCAL_STATE_FRAME_LOCAL_TOKENIZER|dictionary=FROZEN_NINE_EXPOSURE_GROWTH|decoder_seed_bytes=0|prediction_state=COLD_11BIT|ix_levels=2|ix_chain_definitions=1024"
+          print(seal)
+          Path("IX-FANIN.hbp").write_text(seal+"\n"+"".join(p.read_text() for p in paths))
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: acer-ix-fanin
+          path: IX-FANIN.hbp
+          retention-days: 7
