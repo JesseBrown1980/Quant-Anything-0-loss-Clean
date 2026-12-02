@@ -1,0 +1,54 @@
+name: IX shared bank and encoded gain selection
+on:
+  pull_request:
+    paths:
+      - 'research/acer-contract/ix_gain_audit.py'
+      - '.github/workflows/acer-ix-gain.yml'
+permissions:
+  contents: read
+  actions: read
+jobs:
+  gain:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Audit frozen receipts and run training-only cost ablation
+        run: |
+          set -euo pipefail
+          mkdir -p work
+          gh run download 46926623265 -n acer-ix-native-bank -D work
+          sha256sum -c work/GLYPH-BANK.sha256
+          chmod +x work/ix work/asolaria_codex
+          gh run download 46926623265 -n acer-ix-fanin -D prior
+          gh run download 46547067299 -n wiki10-quant-part-00 -D input-00
+          xz -dc master-key/masterkey.xz > work/key.raw
+          python3 research/acer-contract/ix_gain_audit.py selftest
+          python3 research/acer-contract/ix_gain_audit.py audit prior/IX-FANIN.hbp | tee work/IX-SHARED.hbp
+          python3 - <<'PY'
+          from pathlib import Path
+          code=Path("research/acer-contract/ix_train.py").read_text()
+          prefix=code.split("\naudit_registry()\n",1)
+          assert len(prefix)==2
+          exec(prefix[0])
+          sample("00",10000000,work/"seed.bin")
+          PY
+          test "$(sha256sum work/seed.bin | cut -d ' ' -f1)" = 9d2411f68fc8862bcc74abccab741cfe39c12f762adb071f855bcac6afb38ee4
+          python3 research/acer-contract/ix_gain_audit.py select work work/seed.bin | tee work/IX-GAIN-TRIALS.hbp
+          rm work/seed.bin
+          sha256sum work/IX-GAIN.bin work/IX-GAIN.json work/ix work/FROZEN-MERGES.bin > work/IX-GAIN.sha256
+      - uses: actions/upload-artifact@v4
+        with:
+          name: acer-ix-gain-selection
+          path: |
+            work/IX-GAIN.bin
+            work/IX-GAIN.json
+            work/IX-GAIN.sha256
+            work/IX-GAIN-TRIALS.hbp
+            work/IX-SHARED.hbp
+          retention-days: 7
