@@ -1,0 +1,52 @@
+name: Acer recovered internal G3 integer projection
+on:
+  pull_request:
+    paths:
+      - 'research/acer-contract/g3_jl_grid.rs'
+      - '.github/workflows/acer-g3-jl-grid.yml'
+permissions:
+  contents: read
+jobs:
+  g3:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          repository: JesseBrown1980/quants-from-ACER-explained-and-listed
+          ref: dfc871e9007e4042ab0adbd8dc38575a6e5ad6d0
+          path: acer
+          persist-credentials: false
+          sparse-checkout: |
+            gnn-quant.mjs
+            planes/gnn-reverse-gain.mjs
+          sparse-checkout-cone-mode: false
+      - name: Authenticate recovered source and verify integer projection
+        run: |
+          set -euo pipefail
+          test "$(git hash-object acer/gnn-quant.mjs)" = 46cb56ae38b53efcf3eb80b1b12ec3825ea63267
+          test "$(git hash-object acer/planes/gnn-reverse-gain.mjs)" = 614ae661997cf18a73cb813e7e2dec091f88f10d
+          rustup toolchain install 1.81.0 --profile minimal --component clippy
+          rustup run 1.81.0 clippy-driver --edition=2021 -O -F unsafe_code -F clippy::float_arithmetic -F clippy::float_cmp -F clippy::cast_precision_loss research/acer-contract/g3_jl_grid.rs -o g3-grid
+          python3 - <<'PY'
+          import hashlib, math, random, subprocess
+          # Independent SHA-derived signed incidence matrix, no copied constants.
+          matrix=[[{0:1,1:-1}.get(int(hashlib.sha256(f'revolver-10k|{r}|{c}'.encode()).hexdigest()[:12],16)%6,0) for c in range(8)] for r in range(6)]
+          rng=random.Random(1046)
+          vectors=[[0]*8]+[[int(i==j) for i in range(8)] for j in range(8)]
+          vectors += [[rng.randint(-(1<<42),1<<42) for _ in range(8)] for _ in range(1000)]
+          vectors += [[(1<<42)*((-1)**((mask>>i)&1)) for i in range(8)] for mask in range(256)]
+          rows=[(v,mask) for v in vectors for mask in (0,1)]
+          data=''.join(' '.join(map(str,v+[m]))+'\n' for v,m in rows)
+          out=subprocess.run(['./g3-grid'],input=data,text=True,capture_output=True,check=True).stdout.splitlines()
+          assert len(out)==len(rows)
+          for (v,m),actual in zip(rows,map(int,out)):
+              n=sum(x*x for x in v)
+              p=sum(sum(a*b for a,b in zip(row,v))**2 for row in matrix)
+              q=10 if not n or not p else math.isqrt((p*100000000)//(2*n))
+              assert actual==(-q if m else q),(v,m,actual,q)
+          assert all(row[3]==0 for row in matrix)
+          print(f'G3_JL_GRID|cases={len(rows)}|source_matrix=SHA256_DERIVED|integer_reference=EXACT|mask_sign=PASS|elapsed_ms_projection_column=ZERO|scope=IDEAL_DEFAULT_INTEGER_GRID|js_float_parity=NOT_RUN|compression_gain=NOT_MEASURED')
+          PY
