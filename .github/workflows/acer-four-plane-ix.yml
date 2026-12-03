@@ -1,0 +1,65 @@
+name: Acer four plane IX feedback nine exposure ablation
+on:
+  pull_request:
+    paths:
+      - 'research/acer-contract/four_plane_ix_*'
+      - '.github/workflows/acer-four-plane-ix.yml'
+permissions:
+  contents: read
+  actions: read
+jobs:
+  experiment:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Authenticate source partitions and frozen vocabulary
+        run: |
+          set -euo pipefail
+          gh run download 46926623265 -n acer-ix-native-bank -D work
+          sha256sum -c work/GLYPH-BANK.sha256
+          chmod +x work/ix work/asolaria_codex
+          for p in 00 01 02 03; do
+            gh run download 46547067299 -n wiki10-quant-part-$p -D input-$p
+          done
+          xz -dc master-key/masterkey.xz > work/key.raw
+          python3 - <<'PY'
+          from pathlib import Path
+          code=Path("research/acer-contract/ix_train.py").read_text()
+          prefix=code.split("\naudit_registry()\n",1)
+          assert len(prefix)==2
+          exec(prefix[0])
+          for p in ("00","01","02","03"):
+              sample(p,1000000,work/f"four-{p}.bin")
+          PY
+          test "$(sha256sum work/four-00.bin | cut -d ' ' -f1)" = 2398ef6550071ffb315e50e02d466eba60dbba8e98abbb401fcaaa907c58b917
+      - name: Compile verified plane primitives with integer-only toolchain
+        run: |
+          set -euo pipefail
+          rustup toolchain install 1.81.0 --profile minimal --component clippy
+          mkdir -p work/four-src
+          for f in g3_jl_grid.rs g1_g2_glsm_grid.rs; do
+            sed '1{/^#!\[forbid(unsafe_code)\]$/d;}' research/acer-contract/$f > work/four-src/$f
+          done
+          cp research/acer-contract/four_plane_ix_grid.rs work/four-src/
+          rustup run 1.81.0 clippy-driver --edition=2021 -O -F unsafe_code -F clippy::float_arithmetic -F clippy::float_cmp -F clippy::cast_precision_loss work/four-src/four_plane_ix_grid.rs -o four-plane-grid
+      - name: Compare four arms and independent held-out reconstructions
+        run: |
+          set -euo pipefail
+          python3 research/acer-contract/four_plane_ix_exposures.py work/four-00.bin work/four-01.bin work/four-02.bin work/four-03.bin | tee work/FOUR-EXPOSURE.hbp
+          rm work/four-0{0,1,2,3}.bin
+          sha256sum work/FOUR-EXPOSURE.json work/FOUR-*.bin > work/FOUR-EXPOSURE.sha256
+      - uses: actions/upload-artifact@v4
+        with:
+          name: acer-four-plane-ix-feedback
+          path: |
+            work/FOUR-EXPOSURE.json
+            work/FOUR-EXPOSURE.hbp
+            work/FOUR-EXPOSURE.sha256
+            work/FOUR-*.bin
+          retention-days: 7
