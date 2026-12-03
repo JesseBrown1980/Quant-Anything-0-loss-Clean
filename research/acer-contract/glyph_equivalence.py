@@ -27,18 +27,23 @@ def expansions(glyph,bank):
 
 def build():
     p=W/"ix.rs";s=p.read_text()
+    # Scope the source transformation to the IX implementation; other
+    # concatenated legacy encoders have the same header-writing statement.
+    marker="fn ix_run(enc:bool,"
+    assert s.count(marker)==1
+    prefix,ix=s.split(marker,1)
     needle="let tokens=bank.tokenize(&mut dict,&b[..n]);let mut e=OnlineEnc::new();"
-    assert s.count(needle)==1
+    assert ix.count(needle)==1
     start="if enc{\n  out.write_all(&header)?;"
-    assert s.count(start)==1
-    s=s.replace(start,"""if enc{
+    assert ix.count(start)==1
+    ix=ix.replace(start,"""if enc{
   let mut first:HashMap<&[u8],u16>=HashMap::new();
   let ids=bank.exp.iter().enumerate().map(|(i,x)|*first.entry(x.as_slice()).or_insert(i as u16)).collect::<Vec<_>>();
-  out.write_all(&header)?;""")
-    s=s.replace(needle,"let tokens=bank.tokenize(&mut dict,&b[..n]);let mut e=OnlineEnc::new();")
+  out.write_all(&header)?;""",1)
     needle2="for &x in &tokens{state.put(usize::from(x),&mut e);}"
-    assert s.count(needle2)==1
-    s=s.replace(needle2,"for &x in &tokens{state.put(usize::from(ids[usize::from(x)]),&mut e);}")
+    assert ix.count(needle2)==1
+    ix=ix.replace(needle2,"for &x in &tokens{state.put(usize::from(ids[usize::from(x)]),&mut e);}",1)
+    s=prefix+marker+ix
     (W/"ix-equiv.rs").write_text(s)
 
 def measure():
