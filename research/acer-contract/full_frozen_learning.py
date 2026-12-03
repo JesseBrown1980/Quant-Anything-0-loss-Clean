@@ -4,7 +4,7 @@ Each candidate is global, not selected separately for each partition.
 All exact inverse checks use original IX binary with no training source.
 """
 import concurrent.futures
-import hashlib,json,os,pathlib,shutil,subprocess,sys,tarfile
+import hashlib,json,os,pathlib,shutil,struct,subprocess,sys,tarfile
 from ix_shared_playback import digest,fields,prior_rows,write_json,PARTS,decode
 
 P=pathlib.Path
@@ -23,9 +23,16 @@ def catalogs():
     assert wr["accepted"]==[12,286,379,351,197,371]
     assert ln["accepted"]==[273,111,222,197,355,379,160]
     records={"feedback":wr,"length":ln}
+    original=(W/"IX.bin").read_bytes()
+    assert original[:8]==b"ACERIX01" and len(original)==4140
+    assert struct.unpack_from("<HH",original,40)==(512,512)
+    pool=list(struct.iter_unpack("<HH",original[44:2092]))
     for arm,name in ARMS.items():
         b=W/name
-        assert digest(b)==records[arm]["bank_sha256"]
+        ids=records[arm]["accepted"]
+        rebuilt=original[:40]+struct.pack("<HH",len(ids),0)+b"".join(struct.pack("<HH",*pool[i]) for i in ids)
+        assert b.read_bytes()==rebuilt
+        if "bank_sha256" in records[arm]:assert digest(b)==records[arm]["bank_sha256"]
         assert b.stat().st_size==records[arm]["bank_bytes"]
     return records
 
