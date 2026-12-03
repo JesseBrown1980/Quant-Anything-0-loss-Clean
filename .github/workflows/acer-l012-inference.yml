@@ -1,0 +1,69 @@
+name: Recover remaining Acer trained inference paths
+on:
+  pull_request:
+    paths:
+      - 'research/acer-contract/l012_*'
+      - '.github/workflows/acer-l012-inference.yml'
+permissions:
+  contents: read
+  actions: read
+jobs:
+  inference:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          repository: JesseBrown1980/quants-from-ACER-explained-and-listed
+          ref: dfc871e9007e4042ab0adbd8dc38575a6e5ad6d0
+          path: acer
+          persist-credentials: false
+          lfs: true
+      - name: Authenticate original source models and quant registry
+        run: |
+          set -euo pipefail
+          mkdir -p work/lineage
+          for sha in 510f78890ec94b113f0610afbade8bafe6ca20e0 99e3087a10ee58e90c0935f5ab63b72fd3cdd07e 56329e61eb3e6ddb3ee97b46f997dd8dd8c6b39f; do
+            gh api repos/JesseBrown1980/AI-healthCare-project/git/blobs/$sha --jq .content | base64 -d > work/lineage/$sha.py
+            test "$(git hash-object work/lineage/$sha.py)" = "$sha"
+          done
+          gh api repos/JesseBrown1980/ASOLARIA-AS-NEURAL-NETWORK/git/blobs/a0e4ea8ff739399728211e39241415f4b626c77f --jq .content | base64 -d > work/lineage/quant8.mjs
+          test "$(git hash-object work/lineage/quant8.mjs)" = a0e4ea8ff739399728211e39241415f4b626c77f
+          test "$(git hash-object research/joined-quant/main.rs)" = 127df32db37bacc5ef9610bf8fd226014927c50d
+          python3 - <<'PY'
+          from pathlib import Path
+          rows=[dict(x.split("=",1) for x in line.split("|")[1:]) for line in Path("acer/data/quant-registry.hbp").read_text().splitlines() if line.startswith("QUANT|")]
+          assert len(rows)==28 and len({r["id"] for r in rows})==28
+          assert [int(r["n"]) for r in rows]==list(range(1,29))
+          assert all(r["regime"]=="LOSSY_NUMERIC_SKETCH" for r in rows[:12])
+          print("QUANT_RECOVERY|registry_slots=28|numeric_sketches=12|original_serializer_bytes=3200|standalone_inverse=NOT_CLAIMED|composition=NOT_RUN")
+          PY
+      - name: Export original checkpoint banks
+        run: |
+          set -euo pipefail
+          gh run download 46926623265 -n acer-ix-native-bank -D work
+          sha256sum -c work/GLYPH-BANK.sha256
+          python3 research/acer-contract/l012_export.py | tee work/L012-BANK.hbp
+      - name: Verify native integer evaluation
+        run: |
+          set -euo pipefail
+          rustup toolchain install 1.81.0 --profile minimal --component clippy
+          rustup run 1.81.0 clippy-driver --edition=2021 -O -F unsafe_code -F clippy::float_arithmetic -F clippy::float_cmp -F clippy::cast_precision_loss research/acer-contract/l012_rank.rs -o l012-rank
+          python3 research/acer-contract/l012_verify.py | tee work/L012-VERIFY.hbp
+          sha256sum work/weights/*.q16 work/L012-SCORES.json > work/L012.sha256
+      - uses: actions/upload-artifact@v4
+        with:
+          name: acer-all-neural-inference
+          path: |
+            work/weights/*.q16
+            work/L012-BANK.hbp
+            work/L012-VERIFY.hbp
+            work/L012-SCORES.json
+            work/L012.sha256
+          retention-days: 7
