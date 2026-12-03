@@ -1,0 +1,73 @@
+name: Acer exact glyph expansion equivalence
+on:
+  pull_request:
+    paths:
+      - 'research/acer-contract/glyph_equivalence.py'
+      - '.github/workflows/acer-glyph-equivalence.yml'
+permissions:
+  contents: read
+  actions: read
+jobs:
+  experiment:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Authenticate source vocabulary and three separate samples
+        run: |
+          set -euo pipefail
+          gh run download 46926623265 -n acer-ix-native-bank -D work
+          sha256sum -c work/GLYPH-BANK.sha256
+          gh run download 47104829560 -n acer-white-room-new-batches -D work
+          sha256sum -c work/STREAM.sha256
+          chmod +x work/ix work/asolaria_codex
+          xz -dc master-key/masterkey.xz > work/key.raw
+          for p in 17 18 19; do
+            gh run download 46547067299 -n wiki10-quant-part-$p -D input-$p
+            PART="$p" python3 - <<'PY'
+          import os
+          from pathlib import Path
+          code=Path("research/acer-contract/ix_train.py").read_text()
+          prefix=code.split("\naudit_registry()\n",1)
+          assert len(prefix)==2
+          exec(prefix[0])
+          p=os.environ["PART"]
+          sample(p,1000000,work/f"stream-{p}.bin")
+          PY
+            rm -rf "input-$p"
+          done
+          rm work/key.raw
+      - name: Build exact encoder-only alias normalization in Rust 1.81
+        run: |
+          set -euo pipefail
+          test "$(git hash-object research/acer-contract/context_mixer.rs)" = 85ef4d15f084896661076044dbc625decc952d4d
+          test "$(git hash-object research/acer-contract/learned_glyph_sync.rs)" = 7dc2ed9da11bf9eedafdb233e77b387323fa8d05
+          test "$(git hash-object rust/src/main.rs)" = c836e8f0fc478d641c9fee00f38b5be6d5ba20c4
+          test "$(git hash-object research/joined-quant/path2.rs)" = c62cf03000b6dade20362b1baacea429d281e031
+          rustup toolchain install 1.81.0 --profile minimal --component clippy
+          cp rust/src/main.rs work/room_core.rs
+          cat research/acer-contract/sync_range.rs >> work/room_core.rs
+          cp research/joined-quant/path2.rs work/
+          sed 's/^fn main()/fn previous_sync_main()/' research/acer-contract/sync_online.rs > work/ix.rs
+          python3 research/acer-contract/ix_build.py
+          python3 research/acer-contract/glyph_equivalence.py build
+          rustup run 1.81.0 clippy-driver --edition=2021 -O -F unsafe_code -F clippy::float_arithmetic -F clippy::float_cmp -F clippy::cast_precision_loss work/ix-equiv.rs -o work/ix-equiv
+      - name: Measure equivalent expansion classes and original-decoder exact replay
+        run: |
+          set -euo pipefail
+          python3 research/acer-contract/glyph_equivalence.py measure | tee work/GLYPH-EQUIV.hbp
+          sha256sum work/GLYPH-EQUIV.json work/GLYPH-EQUIV.hbp work/ix-equiv > work/GLYPH-EQUIV.sha256
+      - uses: actions/upload-artifact@v4
+        with:
+          name: acer-glyph-equivalence
+          path: |
+            work/GLYPH-EQUIV.json
+            work/GLYPH-EQUIV.hbp
+            work/GLYPH-EQUIV.sha256
+            work/ix-equiv
+          retention-days: 7
