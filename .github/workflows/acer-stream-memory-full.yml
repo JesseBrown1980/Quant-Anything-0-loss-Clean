@@ -69,7 +69,7 @@ jobs:
           gh run download 47107764789 -n compact-white-room-package -D work
           echo "05ea23398a0c5b801e547a3914148b120cccccd2a6d46ba2db262f1cbda3bbf4  work/WR-COMPACT.bin" | sha256sum -c
           gh run download 46926623265 -n acer-ix-fanin -D prior
-          gh run download 47107520928 -n wiki10-stream-memory-acceptance -D baseline
+          gh run download 47107520928 -n wiki10-frozen-global-acceptance -D baseline
           python3 - <<'PY'
           import json
           from pathlib import Path
