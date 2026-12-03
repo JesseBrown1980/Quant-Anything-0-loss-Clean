@@ -1,0 +1,71 @@
+name: Acer persistent White Room new batch prequential learning
+on:
+  pull_request:
+    paths:
+      - 'research/acer-contract/white_room_new_batches.py'
+      - '.github/workflows/acer-white-room-new-batches.yml'
+permissions:
+  contents: read
+  actions: read
+jobs:
+  experiment:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Authenticate original HBP and frozen IX vocabulary
+        run: |
+          set -euo pipefail
+          mkdir -p work/original
+          gh api repos/JesseBrown1980/asolaria-hbi-hbp/git/blobs/907bec401f17875a3352f6ce5368ce3389590729 --jq .content | base64 -d > work/original/hbp.rs
+          test "$(git hash-object work/original/hbp.rs)" = 907bec401f17875a3352f6ce5368ce3389590729
+          gh run download 46926623265 -n acer-ix-native-bank -D work
+          sha256sum -c work/GLYPH-BANK.sha256
+          chmod +x work/ix work/asolaria_codex
+          xz -dc master-key/masterkey.xz > work/key.raw
+      - name: Authenticate nine training and three separate final samples
+        run: |
+          set -euo pipefail
+          for p in 00 01 02 03 04 05 06 07 08 14 15 16; do
+            gh run download 46547067299 -n wiki10-quant-part-$p -D input-$p
+            PART="$p" python3 - <<'PY'
+          import os
+          from pathlib import Path
+          code=Path("research/acer-contract/ix_train.py").read_text()
+          prefix=code.split("\naudit_registry()\n",1)
+          assert len(prefix)==2
+          exec(prefix[0])
+          p=os.environ["PART"]
+          sample(p,1000000,work/f"stream-{p}.bin")
+          PY
+            rm -rf "input-$p"
+          done
+          test "$(sha256sum work/stream-00.bin | cut -d ' ' -f1)" = 2398ef6550071ffb315e50e02d466eba60dbba8e98abbb401fcaaa907c58b917
+          rm work/key.raw
+      - name: Compile verified integer ranking and ledger code
+        run: |
+          set -euo pipefail
+          rustup toolchain install 1.81.0 --profile minimal --component clippy
+          rustup run 1.81.0 clippy-driver --edition=2021 -O -F unsafe_code -F clippy::float_arithmetic -F clippy::float_cmp -F clippy::cast_precision_loss --crate-type rlib --crate-name hbp work/original/hbp.rs -o work/original/libhbp.rlib
+          rustup run 1.81.0 clippy-driver --edition=2021 -O -F unsafe_code -F clippy::float_arithmetic -F clippy::float_cmp -F clippy::cast_precision_loss --extern hbp=work/original/libhbp.rlib research/acer-contract/white_room_ledger.rs -o white-room-ledger
+          rustup run 1.81.0 clippy-driver --edition=2021 -O -F unsafe_code -F clippy::float_arithmetic -F clippy::float_cmp -F clippy::cast_precision_loss research/acer-contract/g3_jl_grid.rs -o g3-grid
+      - name: Evaluate prior frozen banks before updating and verify final holdouts
+        run: |
+          set -euo pipefail
+          python3 research/acer-contract/white_room_new_batches.py | tee work/STREAM-FINAL.hbp
+          rm work/stream-??.bin work/stream-candidate.bin
+          sha256sum work/STREAM-*.hbp work/STREAM-*.bin work/STREAM-FINAL.json > work/STREAM.sha256
+      - uses: actions/upload-artifact@v4
+        with:
+          name: acer-white-room-new-batches
+          path: |
+            work/STREAM-*.hbp
+            work/STREAM-*.bin
+            work/STREAM-FINAL.json
+            work/STREAM.sha256
+          retention-days: 7
