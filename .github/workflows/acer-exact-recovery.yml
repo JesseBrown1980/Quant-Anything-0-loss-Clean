@@ -1,0 +1,66 @@
+name: Acer original BEHCS exact recovery ladder
+on:
+  pull_request:
+    paths:
+      - 'research/acer-contract/exact_recovery_*'
+      - '.github/workflows/acer-exact-recovery.yml'
+permissions:
+  contents: read
+  actions: read
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Retrieve original immutable source blobs
+        run: |
+          set -euo pipefail
+          mkdir -p work/original
+          for entry in dbbh-coms-quant-prism:c33a89d15c946920a82aae160c09936d7ac98231:prism path2-two-shadow-recovery:c62cf03000b6dade20362b1baacea429d281e031:path2 asolaria-hbi-hbp:907bec401f17875a3352f6ce5368ce3389590729:hbp; do
+            IFS=: read -r repo sha name <<< "$entry"
+            gh api "repos/JesseBrown1980/$repo/git/blobs/$sha" --jq .content | base64 -d > "work/original/$name.rs"
+            test "$(git hash-object work/original/$name.rs)" = "$sha"
+          done
+      - name: Compile original source unmodified and new canonical wrapper
+        run: |
+          set -euo pipefail
+          rustup toolchain install 1.81.0 --profile minimal --component clippy
+          for name in prism path2 hbp; do
+            rustup run 1.81.0 clippy-driver --edition=2021 -O -F unsafe_code -F clippy::float_arithmetic -F clippy::float_cmp -F clippy::cast_precision_loss --crate-type rlib --crate-name "$name" "work/original/$name.rs" -o "work/original/lib$name.rlib"
+          done
+          rustup run 1.81.0 clippy-driver --edition=2021 -O -F unsafe_code -F clippy::float_arithmetic -F clippy::float_cmp -F clippy::cast_precision_loss --extern prism=work/original/libprism.rlib --extern path2=work/original/libpath2.rlib --extern hbp=work/original/libhbp.rlib research/acer-contract/exact_recovery_ladder.rs -o exact-ladder
+          ./exact-ladder selftest | tee work/EXACT-SELFTEST.hbp
+      - name: Authenticate source and test actual archive costs
+        run: |
+          set -euo pipefail
+          gh run download 46926623265 -n acer-ix-native-bank -D work
+          sha256sum -c work/GLYPH-BANK.sha256
+          chmod +x work/asolaria_codex
+          gh run download 46547067299 -n wiki10-quant-part-10 -D input-10
+          xz -dc master-key/masterkey.xz > work/key.raw
+          python3 - <<'PY'
+          from pathlib import Path
+          code=Path("research/acer-contract/ix_train.py").read_text()
+          prefix=code.split("\naudit_registry()\n",1)
+          assert len(prefix)==2
+          exec(prefix[0])
+          sample("10",1000000,work/"recovery-sample.bin")
+          PY
+          python3 research/acer-contract/exact_recovery_cost.py work/recovery-sample.bin | tee work/EXACT-COST.hbp
+          rm work/recovery-sample.bin
+          sha256sum exact-ladder work/EXACT-SELFTEST.hbp work/EXACT-COST.hbp > work/EXACT-RECOVERY.sha256
+      - uses: actions/upload-artifact@v4
+        with:
+          name: acer-exact-recovery-ladder
+          path: |
+            exact-ladder
+            work/EXACT-SELFTEST.hbp
+            work/EXACT-COST.hbp
+            work/EXACT-RECOVERY.sha256
+          retention-days: 7
