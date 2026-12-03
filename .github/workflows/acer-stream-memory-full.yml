@@ -1,0 +1,113 @@
+name: Wiki10 nine-batch frozen catalog and compact learning memory acceptance
+on:
+  pull_request:
+    paths:
+      - 'research/acer-contract/stream_memory_full.py'
+      - '.github/workflows/acer-stream-memory-full.yml'
+permissions:
+  contents: read
+  actions: read
+jobs:
+  parts:
+    strategy:
+      fail-fast: false
+      max-parallel: 20
+      matrix:
+        part: ["part-00", "part-01", "part-02", "part-03", "part-04", "part-05", "part-06", "part-07", "part-08", "part-09", "part-10", "part-11", "part-12", "part-13", "part-14", "part-15", "part-16", "part-17", "part-18", "part-19"]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      PART: ${{ matrix.part }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Authenticate frozen banks and original partition
+        run: |
+          set -euo pipefail
+          gh run download 46926623265 -n acer-ix-native-bank -D work
+          sha256sum -c work/GLYPH-BANK.sha256
+          chmod +x work/ix work/asolaria_codex
+          gh run download 47104829560 -n acer-white-room-new-batches -D work
+          sha256sum -c work/STREAM.sha256
+          gh run download 47107764789 -n compact-white-room-package -D work
+          echo "05ea23398a0c5b801e547a3914148b120cccccd2a6d46ba2db262f1cbda3bbf4  work/WR-COMPACT.bin" | sha256sum -c
+          gh run download 46926623265 -n acer-ix-fanin -D prior
+          gh run download 46547067299 -n wiki10-quant-$PART -D input
+          xz -dc master-key/masterkey.xz > work/key.raw
+          python3 research/acer-contract/stream_memory_full.py part "$PART"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: full-${{ matrix.part }}
+          path: derived/
+          retention-days: 1
+          compression-level: 0
+  package:
+    needs: parts
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: full-part-*
+          path: parts
+      - name: Authenticate shared banks and prior acceptance
+        run: |
+          set -euo pipefail
+          gh run download 46926623265 -n acer-ix-native-bank -D work
+          sha256sum -c work/GLYPH-BANK.sha256
+          gh run download 47104829560 -n acer-white-room-new-batches -D work
+          sha256sum -c work/STREAM.sha256
+          gh run download 47107764789 -n compact-white-room-package -D work
+          echo "05ea23398a0c5b801e547a3914148b120cccccd2a6d46ba2db262f1cbda3bbf4  work/WR-COMPACT.bin" | sha256sum -c
+          gh run download 46926623265 -n acer-ix-fanin -D prior
+          gh run download 47107520928 -n wiki10-frozen-global-acceptance -D baseline
+          python3 - <<'PY'
+          import json
+          from pathlib import Path
+          r=json.loads(Path("baseline/FROZEN-ACCEPT.json").read_text())
+          assert r["status"]=="PASS" and r["package_bytes"]==2604462080 and r["exact_parts"]==20
+          assert r["package_sha256"]=="c650efd51c952014bcdec15161c25a7595f63493ba0fd53e57371411267f9eb9"
+          PY
+          python3 research/acer-contract/stream_memory_full.py pack
+      - uses: actions/upload-artifact@v4
+        with:
+          name: wiki10-stream-memory-package
+          path: |
+            wiki10-stream-memory.tar
+            STREAM-MEMORY-PACK.json
+          retention-days: 7
+          compression-level: 0
+  independent-playback:
+    needs: package
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            research/acer-contract/stream_memory_full.py
+            research/acer-contract/ix_shared_playback.py
+            research/acer-contract/white_room_compact.py
+          sparse-checkout-cone-mode: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: wiki10-stream-memory-package
+      - name: Source-free exact replay and full-cost acceptance
+        run: |
+          set -euo pipefail
+          python3 research/acer-contract/stream_memory_full.py replay
+      - uses: actions/upload-artifact@v4
+        with:
+          name: wiki10-stream-memory-acceptance
+          path: STREAM-MEMORY-ACCEPT.json
+          retention-days: 7
