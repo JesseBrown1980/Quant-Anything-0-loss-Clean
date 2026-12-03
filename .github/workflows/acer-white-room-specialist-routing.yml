@@ -1,0 +1,60 @@
+name: Acer frozen specialist causal routing
+on:
+  pull_request:
+    paths:
+      - 'research/acer-contract/white_room_specialist_routing.py'
+      - '.github/workflows/acer-white-room-specialist-routing.yml'
+permissions:
+  contents: read
+  actions: read
+jobs:
+  experiment:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Authenticate frozen vocabulary and inherited operational state
+        run: |
+          set -euo pipefail
+          gh run download 46926623265 -n acer-ix-native-bank -D work
+          sha256sum -c work/GLYPH-BANK.sha256
+          chmod +x work/ix work/asolaria_codex
+          gh run download 47137648102 -n acer-resumable-learning-state -D work
+          sha256sum -c work/RESUME.sha256
+          gh run download 47154076926 -n acer-domain-function-expansion -D work
+          sha256sum -c work/DOMAIN-EXPANSION.sha256
+          xz -dc master-key/masterkey.xz > work/key.raw
+          for p in 12 13 17; do
+            gh run download 46547067299 -n wiki10-quant-part-$p -D input-$p
+            PART="$p" python3 - <<'PY'
+          import os
+          from pathlib import Path
+          code=Path("research/acer-contract/ix_train.py").read_text()
+          prefix=code.split("\naudit_registry()\n",1)
+          assert len(prefix)==2
+          exec(prefix[0])
+          p=os.environ["PART"]
+          sample(p,4000000,work/f"stream-{p}.bin")
+          PY
+            rm -rf "input-$p"
+          done
+          rm work/key.raw
+      - name: Seal prefix routing decision and verify all suffix archives
+        run: |
+          set -euo pipefail
+          python3 research/acer-contract/white_room_specialist_routing.py | tee work/SPECIALIST-ROUTING.hbp
+          sha256sum work/ROUTER-*.bin work/SPECIALIST-ROUTING.json work/SPECIALIST-ROUTING.hbp > work/SPECIALIST-ROUTING.sha256
+      - uses: actions/upload-artifact@v4
+        with:
+          name: acer-specialist-routing
+          path: |
+            work/ROUTER-*.bin
+            work/SPECIALIST-ROUTING.json
+            work/SPECIALIST-ROUTING.hbp
+            work/SPECIALIST-ROUTING.sha256
+          retention-days: 7
