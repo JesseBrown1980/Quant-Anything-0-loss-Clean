@@ -1,0 +1,83 @@
+name: Acer trained L4 IX feedback matched ablation
+on:
+  pull_request:
+    paths:
+      - 'research/acer-contract/l4_ix_*'
+      - '.github/workflows/acer-l4-ix.yml'
+permissions:
+  contents: read
+  actions: read
+jobs:
+  experiment:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          repository: JesseBrown1980/quants-from-ACER-explained-and-listed
+          ref: dfc871e9007e4042ab0adbd8dc38575a6e5ad6d0
+          path: acer
+          persist-credentials: false
+          lfs: true
+      - name: Authenticate original weights and source samples
+        run: |
+          set -euo pipefail
+          gh run download 46926623265 -n acer-ix-native-bank -D work
+          sha256sum -c work/GLYPH-BANK.sha256
+          chmod +x work/ix work/asolaria_codex
+          mkdir -p work/weights
+          python3 research/gnn-residual/extract_weights.py acer work/weights
+          test "$(sha256sum work/weights/gslgnn_w9_3_seq47_v2.pt.q16 | cut -d ' ' -f1)" = 0b9c78b12139696f4242103f8dc96ea9134784a306698bec40a84a6cea8957da
+          test "$(sha256sum work/weights/gslgnn_w9_3_seq47.pt.q16 | cut -d ' ' -f1)" = dc48534e9209499fd98fa47f51aa6c639b722507501b30d0c97afdd1d0dedb2e
+          for p in 00 04 05 06; do
+            gh run download 46547067299 -n wiki10-quant-part-$p -D input-$p
+          done
+          xz -dc master-key/masterkey.xz > work/key.raw
+          python3 - <<'PY'
+          from pathlib import Path
+          code=Path("research/acer-contract/ix_train.py").read_text()
+          prefix=code.split("\naudit_registry()\n",1)
+          assert len(prefix)==2
+          exec(prefix[0])
+          for p in ("00","04","05","06"):
+              sample(p,1000000,work/f"l4-{p}.bin")
+          PY
+          test "$(sha256sum work/l4-00.bin | cut -d ' ' -f1)" = 2398ef6550071ffb315e50e02d466eba60dbba8e98abbb401fcaaa907c58b917
+      - name: Compile pinned inference and four-plane adapters
+        run: |
+          set -euo pipefail
+          test "$(git hash-object research/gnn-residual/gnn_fixed.rs)" = b120b81c47d2b38dc272ff5ec60fd461d8e948f7
+          rustup toolchain install 1.81.0 --profile minimal --component clippy
+          mkdir -p work/rank-src
+          cp research/gnn-residual/gnn_fixed.rs work/rank-src/
+          cp research/acer-contract/l4_ix_rank.rs work/rank-src/
+          for f in g3_jl_grid.rs g1_g2_glsm_grid.rs; do
+            sed '1{/^#!\[forbid(unsafe_code)\]$/d;}' research/acer-contract/$f > work/rank-src/$f
+          done
+          cp research/acer-contract/four_plane_ix_grid.rs work/rank-src/
+          for f in l4_ix_rank four_plane_ix_grid; do
+            out=l4-ix-rank
+            if [ "$f" = four_plane_ix_grid ]; then out=four-plane-grid; fi
+            rustup run 1.81.0 clippy-driver --edition=2021 -O -F unsafe_code -F clippy::float_arithmetic -F clippy::float_cmp -F clippy::cast_precision_loss work/rank-src/$f.rs -o "$out"
+          done
+      - name: Measure original checkpoint selection and exact model-free playback
+        run: |
+          set -euo pipefail
+          python3 research/acer-contract/l4_ix_exposures.py work/l4-00.bin work/l4-04.bin work/l4-05.bin work/l4-06.bin | tee work/L4-IX-EXPOSURE.hbp
+          rm work/l4-{00,04,05,06}.bin
+          sha256sum work/L4-IX-EXPOSURE.json work/L4-IX-*.bin > work/L4-IX-EXPOSURE.sha256
+      - uses: actions/upload-artifact@v4
+        with:
+          name: acer-trained-l4-ix-feedback
+          path: |
+            work/L4-IX-EXPOSURE.json
+            work/L4-IX-EXPOSURE.hbp
+            work/L4-IX-EXPOSURE.sha256
+            work/L4-IX-*.bin
+          retention-days: 7
