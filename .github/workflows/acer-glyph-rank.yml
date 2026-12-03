@@ -1,0 +1,138 @@
+name: Acer frozen neural glyph relationships on Wiki10
+on:
+  pull_request:
+    paths:
+      - 'research/acer-contract/glyph_*'
+      - '.github/workflows/acer-glyph-rank.yml'
+permissions:
+  contents: read
+  actions: read
+jobs:
+  native-bank:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          repository: JesseBrown1980/quants-from-ACER-explained-and-listed
+          ref: 14a2fef308049ccbf76e3e0c4942b85b6b124c28
+          path: acer
+          persist-credentials: false
+      - name: Build all nine frozen model banks and native glyph observer
+        run: |
+          set -euo pipefail
+          mkdir -p work
+          python3 research/acer-contract/glyph_bank.py | tee work/BANK.hbp
+          test "$(git hash-object rust/src/main.rs)" = c836e8f0fc478d641c9fee00f38b5be6d5ba20c4
+          rustup toolchain install 1.81.0 --profile minimal --component clippy
+          cp research/gnn-residual/gnn_fixed.rs work/
+          cp research/acer-contract/glyph_rank.rs work/
+          rustup run 1.81.0 clippy-driver --edition=2021 -O -F unsafe_code -F clippy::float_arithmetic -F clippy::float_cmp -F clippy::cast_precision_loss work/glyph_rank.rs -o work/glyph-rank
+          rustup run 1.81.0 clippy-driver --edition=2021 -O -F unsafe_code -F clippy::float_arithmetic -F clippy::float_cmp -F clippy::cast_precision_loss rust/src/main.rs -o work/asolaria_codex
+      - uses: actions/upload-artifact@v4
+        with:
+          name: acer-glyph-native-bank
+          path: |
+            work/glyph-rank
+            work/asolaria_codex
+            work/glyphs.bin
+            work/weights/
+            work/BANK.hbp
+          retention-days: 7
+  count:
+    needs: native-bank
+    strategy:
+      fail-fast: false
+      max-parallel: 20
+      matrix:
+        part: ["part-00", "part-01", "part-02", "part-03", "part-04", "part-05", "part-06", "part-07", "part-08", "part-09", "part-10", "part-11", "part-12", "part-13", "part-14", "part-15", "part-16", "part-17", "part-18", "part-19"]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      PART: ${{ matrix.part }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: acer-glyph-native-bank
+          path: work
+      - name: Count original alphabet edges from authenticated source, no raw persistence
+        run: |
+          set -euo pipefail
+          chmod +x work/glyph-rank work/asolaria_codex
+          xz -dc master-key/masterkey.xz > work/key.raw
+          gh run download 46547067299 -n wiki10-quant-$PART -D input
+          mkdir -p evidence
+          python3 - <<'PY'
+          import pathlib,hashlib
+          p=pathlib.Path("input")
+          r=dict(x.split("=",1) for x in (p/"RESULT.hbp").read_text().strip().split("|")[1:] if "=" in x)
+          for name,key in [("rooms.bin","rooms_sha256"),("stubs.bin","stubs_sha256")]:
+              with (p/name).open("rb") as f:assert hashlib.file_digest(f,"sha256").hexdigest()==r[key]
+          PY
+          work/asolaria_codex unpack work/key.raw 2 input/rooms.bin /dev/fd/3 3>&1 > evidence/SOURCE.hbp | work/glyph-rank count > evidence/COUNTS.bin
+          python3 - <<'PY'
+          import pathlib,os
+          def fields(s):return dict(x.split("=",1) for x in s.strip().split("|")[1:] if "=" in x)
+          old=fields(pathlib.Path("input/RESULT.hbp").read_text())
+          new=fields(pathlib.Path("evidence/SOURCE.hbp").read_text())
+          assert new["body_sha256"]==old["raw_sha256"]
+          assert int(new["body_bytes"])==int(old["raw_bytes"])==500000000
+          pathlib.Path("evidence/RESULT.hbp").write_text("GLYPH_LEAF|part="+os.environ["PART"]+"|raw_bytes="+new["body_bytes"]+"|raw_sha256="+new["body_sha256"]+"\n")
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: acer-glyph-count-${{ matrix.part }}
+          path: evidence/
+          retention-days: 7
+  compare:
+    needs: count
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: acer-glyph-native-bank
+          path: work
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: acer-glyph-count-*
+          path: results
+      - name: Freeze training frequencies on partitions 00-15 and test on 16-19
+        run: |
+          set -euo pipefail
+          chmod +x work/glyph-rank
+          mkdir -p evidence
+          python3 - <<'PY'
+          from array import array
+          from pathlib import Path
+          import hashlib
+          n=256*256+1024*1024
+          train=array("Q",[0])*n;test=array("Q",[0])*n
+          for i in range(20):
+              p=Path("results")/f"acer-glyph-count-part-{i:02d}"
+              q=array("Q");q.frombytes((p/"COUNTS.bin").read_bytes())
+              assert len(q)==n
+              assert sum(q[:256*256])==499999999
+              assert sum(q[256*256:])==399999999
+              a=train if i<16 else test
+              for j,v in enumerate(q):a[j]+=v
+          for name,a in [("train",train),("heldout",test)]:
+              p=Path("work")/(name+".bin");p.write_bytes(a.tobytes())
+              print(f"GLYPH_SPLIT|name={name}|edges={sum(a)}|sha256={hashlib.sha256(p.read_bytes()).hexdigest()}")
+          PY
+          work/glyph-rank compare work/train.bin work/heldout.bin | tee evidence/GLYPH-RANK.hbp
+          test "$(grep -c '^GLYPH_RANK|' evidence/GLYPH-RANK.hbp)" = 32
+          cp work/BANK.hbp evidence/
+          echo 'GLYPH_GATE|source_bytes=10000000000|train_bytes=8000000000|heldout_bytes=2000000000|checkpoints=9|unique_weights=7|alphabets=256,1024|model_training=NOT_RUN|compression=NOT_MEASURED|arithmetic=Q16_ADAPTATION' | tee -a evidence/GLYPH-RANK.hbp
+      - uses: actions/upload-artifact@v4
+        with:
+          name: acer-glyph-rank-results
+          path: evidence/
+          retention-days: 7

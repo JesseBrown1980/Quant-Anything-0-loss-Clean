@@ -1,0 +1,108 @@
+name: CR02 native recursive cube residual acceptance
+on:
+  pull_request:
+    paths:
+      - 'research/original-quants/cr02.rs'
+      - '.github/workflows/cr02-native-replay.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  cr02:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Native integer gates and fresh process parity
+        run: |
+          set -euo pipefail
+          rustup toolchain install 1.81.0 --profile minimal --component clippy
+          mkdir -p work
+          src=research/original-quants/cr02.rs
+          rustup run 1.81.0 clippy-driver --edition=2021 -O -F unsafe_code -F clippy::float_arithmetic -F clippy::float_cmp -F clippy::cast_precision_loss "$src" -o work/cr02
+          rustc +1.81.0 --edition=2021 -O --emit=llvm-ir "$src" -o work/cr02.ll
+          if grep -En ' = (fneg|fadd|fsub|fmul|fdiv|frem|fcmp|fptosi|fptoui|sitofp|uitofp|fpext|fptrunc) ' work/cr02.ll; then exit 1; fi
+          cat > work/oracle.py <<'PY'
+          from itertools import product
+          import hashlib,hmac,random,struct,subprocess
+          N=13932; KEY=hashlib.sha256(b'CR02 public test key only').digest()
+          coords=list(product(range(6),repeat=4))
+          def direct(l,p,s,d,L,P,S):
+              if (l==0 and p==0 and s==3) or (d==5 and p==1 and not P[p]):return 3
+              if L[l] and P[p] and S[s]:return 0
+              if (l==3 and s==0) or (p==1 and l==2) or (s==3 and p==4):return 2
+              return 1
+          def truth(root,children):
+              nodes=[[[bool(root&(1<<(k+j))) for j in range(6)] for k in (0,6,12)]]
+              for parent in range(7):
+                  for j in range(6):
+                      a=[list(v) for v in nodes[parent]]
+                      a[j%3]=[bool(children[parent*6+j]&(1<<i)) for i in range(6)]
+                      nodes.append(a)
+              out=bytearray()
+              for a in nodes:
+                  v=[direct(*c,*a) for c in coords]
+                  out.extend(sum(v[i+j]<<(2*j) for j in range(4)) for i in range(0,len(v),4))
+              return bytes(out)
+          def native(mode,b,ok=True):
+              r=subprocess.run(['work/cr02',mode],input=b,stdout=subprocess.PIPE,stderr=subprocess.PIPE)
+              assert (r.returncode==0)==ok,(mode,r.returncode,r.stderr)
+              return r.stdout
+          def q8(raw):
+              p=[0]*1024
+              for i,b in enumerate(raw):
+                  h=(i*2654435761)&0xffffffff
+                  p[h&1023]+= -b if h&0x80000000 else b
+              m=max(map(abs,p)); turbo=bytearray(); signs=bytearray(128); zeta=bytearray(); hist=[0]*256
+              for j,x in enumerate(p):
+                  q=(254*x+m)//(2*m) if m else 0
+                  turbo.append(q&255)
+                  if x<0:signs[j//8]|=1<<(j%8)
+                  a=abs(x);z=15
+                  if a and a*10**9>=m:
+                      z=0
+                      while z<15 and (a<<(z+1))<=m:z+=1
+                  zeta.append(z);hist[(q+128)&255]+=1
+              return bytes(turbo+signs+zeta)+struct.pack('<256I',*hist)
+          def seal(b):return b+hmac.digest(KEY,b,'sha256')
+          def unseal(b,key=KEY):
+              if len(b)<3237 or len(b)>3237+N or not hmac.compare_digest(b[-32:],hmac.digest(key,b[:-32],'sha256')):raise ValueError('tag/length')
+              return b[:-32]
+          rng=random.Random(20261130);h=hashlib.sha256()
+          for i in range(32):
+              root=rng.randrange(1<<18);children=[rng.randrange(64) for _ in range(42)]
+              f=b'CR01'+root.to_bytes(3,'big')+bytes(children)
+              a=truth(root,children);assert native('play',f)==a;h.update(f+a)
+              for bad in (f[:-1],f+b'\0',b'XX'+f[2:],f[:4]+b'\xff'+f[5:],f[:7]+b'\x40'+f[8:]):native('play',bad,False)
+          assert h.hexdigest()=='f224cd038a41bd8e07d0c9c20e149942639c3982a2d9999167faa399cc6abc30'
+          print('CR01_NATIVE|trees=32|maps=1376|negative=160|sha='+h.hexdigest())
+          rng=random.Random(20261130);h=hashlib.sha256();total=0;neg=0
+          for tree in range(8):
+              root=rng.randrange(1<<18);children=[rng.randrange(64) for _ in range(42)]
+              f=b'CR01'+root.to_bytes(3,'big')+bytes(children);pred=truth(root,children)
+              for k in [0,1,64,512,4096,4626,4627,N]:
+                  raw=bytearray(pred)
+                  for i in rng.sample(range(N),k):raw[i]^=rng.randrange(1,256)
+                  raw=bytes(raw);q=q8(raw);assert native('tuple',raw)==q
+                  delta=[(i,a^b) for i,(a,b) in enumerate(zip(raw,pred)) if a!=b]
+                  sparse=f+struct.pack('>H',len(delta))+b''.join(struct.pack('>HB',i,d) for i,d in delta)
+                  mode=0 if len(sparse)<N else 1
+                  expected=b'CR02'+bytes([mode])+q+(sparse if mode==0 else raw)
+                  data=native('encode',f+raw);assert data==expected
+                  b=seal(data);assert native('decode',unseal(b))==raw;h.update(b+raw);total+=len(b)
+                  for x,key in [(b[:-1],KEY),(b+b'\0',KEY),(b[:10]+bytes([b[10]^1])+b[11:],KEY),(b,b'wrong')]:
+                      try:unseal(x,key)
+                      except ValueError:neg+=1
+                      else:raise AssertionError('tag accepted')
+                  native('decode',data[:4]+b'\x02'+data[5:],False);neg+=1
+                  native('decode',data[:5]+bytes([data[5]^1])+data[6:],False);neg+=1
+              prefix=b'CR02'+b'\0'+q8(pred)+f
+              for body in [struct.pack('>H',1)+struct.pack('>HB',N,1),struct.pack('>H',1)+struct.pack('>HB',0,0),struct.pack('>H',2)+struct.pack('>HBHB',1,1,1,2),struct.pack('>H',2)+struct.pack('>HB',1,1)]:
+                  native('decode',unseal(seal(prefix+body)),False);neg+=1
+          assert total==655704 and neg==416
+          assert h.hexdigest()=='7f6b39a41c9140f4b95cc2f727768254a439bffb7a8462710bd27dc5eef86857'
+          print('CR02_NATIVE_PASS|records=64|negative=416|raw=891648|archive=655704|sha='+h.hexdigest()+'|HMAC=PYTHON_OUTER_LAYER|q8=BOUNDED_INTEGER_NOT_IEEE_PARITY')
+          PY
+          python3 work/oracle.py

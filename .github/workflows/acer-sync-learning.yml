@@ -1,0 +1,153 @@
+name: Acer synchronized neural glyph learning
+on:
+  pull_request:
+    paths:
+      - 'research/acer-contract/sync_*'
+      - '.github/workflows/acer-sync-learning.yml'
+permissions:
+  contents: read
+  actions: read
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Reuse verified original model and alphabet bank
+        run: |
+          set -euo pipefail
+          mkdir -p work
+          gh run download 46673900844 -n acer-glyph-native-bank -D work
+          rustup toolchain install 1.81.0 --profile minimal --component clippy
+          cp research/gnn-residual/gnn_fixed.rs work/
+          sed 's/^fn main()/fn prior_glyph_main()/' research/acer-contract/glyph_rank.rs > work/prior.rs
+          cat research/acer-contract/sync_prior.rs >> work/prior.rs
+          rustup run 1.81.0 clippy-driver --edition=2021 -O -F unsafe_code -F clippy::float_arithmetic -F clippy::float_cmp -F clippy::cast_precision_loss work/prior.rs -o work/prior
+          work/prior | tee work/PRIOR.hbp
+          sha256sum work/NEURAL-PRIOR.bin | tee work/PRIOR.sha256
+      - name: Build original arithmetic coder with synchronized integer glyph learning
+        run: |
+          set -euo pipefail
+          test "$(git hash-object rust/src/main.rs)" = c836e8f0fc478d641c9fee00f38b5be6d5ba20c4
+          test "$(git hash-object research/joined-quant/path2.rs)" = c62cf03000b6dade20362b1baacea429d281e031
+          cp rust/src/main.rs work/room_core.rs
+          cat research/acer-contract/sync_range.rs >> work/room_core.rs
+          cp research/joined-quant/path2.rs work/
+          cp research/acer-contract/sync_online.rs work/
+          rustup run 1.81.0 clippy-driver --edition=2021 -O -F unsafe_code -F clippy::float_arithmetic -F clippy::float_cmp -F clippy::cast_precision_loss work/sync_online.rs -o work/sync
+          chmod +x work/asolaria_codex
+          python3 -c 'import sys;sys.stdout.buffer.write(bytes(range(256))*1280)' > work/smoke
+          for bits in 8 10; do
+            for prior in cold work/NEURAL-PRIOR.bin; do
+              work/sync encode "$bits" "$prior" < work/smoke > work/smoke.arc 2> work/e
+              work/sync decode "$bits" "$prior" < work/smoke.arc > work/back 2> work/d
+              cmp work/back work/smoke
+              sed 's/phase=encode/phase=decode/' work/e | cmp - work/d
+              python3 -c 'from pathlib import Path;p=Path("work/smoke.arc");b=bytearray(p.read_bytes());b[50]^=1;p.write_bytes(b)'
+              if work/sync decode "$bits" "$prior" < work/smoke.arc > /dev/null 2>/dev/null; then exit 1; fi
+            done
+          done
+          echo 'SYNC_SMOKE|arms=4|exact=4|state_match=4|corrupt_rejected=4' | tee -a work/PRIOR.hbp
+      - uses: actions/upload-artifact@v4
+        with:
+          name: acer-sync-native-bank
+          path: |
+            work/sync
+            work/asolaria_codex
+            work/weights/
+            work/NEURAL-PRIOR.bin
+            work/PRIOR.hbp
+            work/PRIOR.sha256
+          retention-days: 7
+  compare:
+    needs: build
+    strategy:
+      fail-fast: false
+      max-parallel: 20
+      matrix:
+        part: ["part-00", "part-01", "part-02", "part-03", "part-04", "part-05", "part-06", "part-07", "part-08", "part-09", "part-10", "part-11", "part-12", "part-13", "part-14", "part-15", "part-16", "part-17", "part-18", "part-19"]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      PART: ${{ matrix.part }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: acer-sync-native-bank
+          path: work
+      - name: Restore authenticated source partition
+        run: |
+          set -euo pipefail
+          chmod +x work/sync work/asolaria_codex
+          sha256sum -c work/PRIOR.sha256
+          xz -dc master-key/masterkey.xz > work/key.raw
+          gh run download 46547067299 -n wiki10-quant-$PART -D input
+      - name: Measure four learning arms on the full partition with exact fresh playback
+        run: python3 research/acer-contract/sync_part.py "$PART"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: acer-sync-${{ matrix.part }}
+          path: derived/
+          retention-days: 7
+          compression-level: 0
+  fan-in:
+    needs: compare
+    runs-on: ubuntu-24.04
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: acer-sync-part-*
+          path: results
+      - name: Verify all 80 exact source-and-state comparisons
+        run: |
+          set -euo pipefail
+          gh run download 46547067299 -n wiki10-function-bank -D prior
+          python3 - <<'PY'
+          from pathlib import Path
+          def fields(s):return dict(x.split("=",1) for x in s.strip().split("|")[1:] if "=" in x)
+          old={f"part-{int(r['part']):02d}":r for r in [fields(l) for l in Path("prior/MANIFEST.hbp").read_text().splitlines() if l.startswith("W10_PART|")]}
+          paths=sorted(Path("results").glob("*/RESULT.hbp"))
+          assert len(paths)==len(old)==20
+          arms={k:[] for k in ("b8-n0","b8-n1","b10-n0","b10-n1")}
+          selected=0;baseline=0;accepted=0
+          seen=set()
+          for p in paths:
+              lines=p.read_text().splitlines();assert len(lines)==5
+              rows=[fields(l) for l in lines[:4]];s=fields(lines[4]);part=s["part"]
+              assert part not in seen and part in old;seen.add(part)
+              assert {r["arm"] for r in rows}==set(arms)
+              for r in rows:
+                  assert r["part"]==part and r["raw_sha256"]==old[part]["raw_sha256"] and int(r["raw_bytes"])==500000000
+                  assert r["reverse"]=="EXACT" and r["updates_stored"]=="0"
+                  arms[r["arm"]].append(r)
+              before=int(s["baseline_bytes"]);baseline+=before
+              cost=int(s["selected_cost_before_receipt"])
+              if s["winner"]!="BASELINE":
+                  assert cost+p.stat().st_size<before
+                  accepted+=1;selected+=cost+p.stat().st_size
+              else:selected+=before
+          for arm,rows in arms.items():
+              assert sum(int(r["raw_bytes"]) for r in rows)==10000000000
+              print(f"SYNC_ARM|arm={arm}|raw_bytes=10000000000|archive_bytes={sum(int(r['archive_bytes']) for r in rows)}|decoder_prior_charge={sum(int(r['decoder_prior_charge']) for r in rows)}|reverse=EXACT|state_match=20")
+          seal=f"SYNC_FANIN|raw_bytes=10000000000|arms=4|exact_part_arm_replays=80|baseline_bytes={baseline}|selected_bytes={selected}|accepted={accepted}|updates_stored=0|model_prior=7_ORIGINAL_Q16|new_training=ADAPTIVE_MIXER_ONLY|source_downloads=0|scope=PARTITION_LOCAL_STATE"
+          print(seal)
+          Path("SYNC-FANIN.hbp").write_text(seal+"\n"+"".join(p.read_text() for p in paths))
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: acer-sync-fanin
+          path: SYNC-FANIN.hbp
+          retention-days: 7

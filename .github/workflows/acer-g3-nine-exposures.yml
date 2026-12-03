@@ -1,0 +1,56 @@
+name: Acer isolated G3 nine exposure matched experiment
+on:
+  pull_request:
+    paths:
+      - 'research/acer-contract/g3_nine_exposures.py'
+      - '.github/workflows/acer-g3-nine-exposures.yml'
+permissions:
+  contents: read
+  actions: read
+jobs:
+  experiment:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Authenticate banks and bounded source samples
+        run: |
+          set -euo pipefail
+          gh run download 46926623265 -n acer-ix-native-bank -D work
+          sha256sum -c work/GLYPH-BANK.sha256
+          chmod +x work/ix work/asolaria_codex
+          gh run download 46547067299 -n wiki10-quant-part-00 -D input-00
+          gh run download 46547067299 -n wiki10-quant-part-01 -D input-01
+          xz -dc master-key/masterkey.xz > work/key.raw
+          python3 - <<'PY'
+          from pathlib import Path
+          code=Path("research/acer-contract/ix_train.py").read_text()
+          prefix=code.split("\naudit_registry()\n",1)
+          assert len(prefix)==2
+          exec(prefix[0])
+          sample("00",1000000,work/"train-g3.bin")
+          sample("01",1000000,work/"held-g3.bin")
+          PY
+          rustup toolchain install 1.81.0 --profile minimal --component clippy
+          rustup run 1.81.0 clippy-driver --edition=2021 -O -F unsafe_code -F clippy::float_arithmetic -F clippy::float_cmp -F clippy::cast_precision_loss research/acer-contract/g3_jl_grid.rs -o g3-grid
+      - name: Compare nine repeated learning exposures with matched controls
+        run: |
+          set -euo pipefail
+          python3 research/acer-contract/g3_nine_exposures.py work/train-g3.bin work/held-g3.bin | tee work/G3-EXPOSURE.hbp
+          rm work/train-g3.bin work/held-g3.bin
+          sha256sum work/G3-EXPOSURE.json work/G3-frequency.bin work/G3-g3.bin > work/G3-EXPOSURE.sha256
+      - uses: actions/upload-artifact@v4
+        with:
+          name: acer-g3-nine-exposure-receipt
+          path: |
+            work/G3-EXPOSURE.json
+            work/G3-EXPOSURE.hbp
+            work/G3-EXPOSURE.sha256
+            work/G3-frequency.bin
+            work/G3-g3.bin
+          retention-days: 7

@@ -1,0 +1,77 @@
+name: Acer original Quant8 and trained neural IX ensemble
+on:
+  pull_request:
+    paths:
+      - 'research/acer-contract/quant8_ix_rank.rs'
+      - 'research/acer-contract/all_quant_ix.py'
+      - '.github/workflows/acer-all-quant-ix.yml'
+permissions:
+  contents: read
+  actions: read
+jobs:
+  experiment:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 75
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Authenticate original neural banks and exact source samples
+        run: |
+          set -euo pipefail
+          gh run download 46926623265 -n acer-ix-native-bank -D work
+          sha256sum -c work/GLYPH-BANK.sha256
+          chmod +x work/ix work/asolaria_codex
+          gh run download 47001690946 -n acer-all-neural-inference -D work
+          sha256sum -c work/L012.sha256
+          for p in 00 07 08 09; do
+            gh run download 46547067299 -n wiki10-quant-part-$p -D input-$p
+          done
+          xz -dc master-key/masterkey.xz > work/key.raw
+          python3 - <<'PY'
+          from pathlib import Path
+          code=Path("research/acer-contract/ix_train.py").read_text()
+          prefix=code.split("\naudit_registry()\n",1)
+          assert len(prefix)==2
+          exec(prefix[0])
+          for p in ("00","07","08","09"):
+              sample(p,1000000,work/f"all-{p}.bin")
+          PY
+          test "$(sha256sum work/all-00.bin | cut -d ' ' -f1)" = 2398ef6550071ffb315e50e02d466eba60dbba8e98abbb401fcaaa907c58b917
+      - name: Compile source-pinned Quant8 and original integer inference
+        run: |
+          set -euo pipefail
+          test "$(git hash-object research/joined-quant/main.rs)" = 127df32db37bacc5ef9610bf8fd226014927c50d
+          test "$(git hash-object research/joined-quant/path2.rs)" = c62cf03000b6dade20362b1baacea429d281e031
+          test "$(git hash-object research/joined-quant/omega_operator_catalog.rs)" = 1535e158b21b1c2b9ece4dce84e0e9779498ec19
+          test "$(git hash-object research/gnn-residual/gnn_fixed.rs)" = b120b81c47d2b38dc272ff5ec60fd461d8e948f7
+          rustup toolchain install 1.81.0 --profile minimal --component clippy
+          mkdir -p work/all-src
+          cp research/joined-quant/{path2.rs,omega_operator_catalog.rs} work/all-src/
+          sed 's/^fn main()/fn joined_main()/' research/joined-quant/main.rs > work/all-src/quant8.rs
+          cat research/acer-contract/quant8_ix_rank.rs >> work/all-src/quant8.rs
+          cp research/gnn-residual/gnn_fixed.rs research/acer-contract/l4_ix_rank.rs research/acer-contract/four_plane_ix_grid.rs work/all-src/
+          for f in g3_jl_grid.rs g1_g2_glsm_grid.rs; do
+            sed '1{/^#!\[forbid(unsafe_code)\]$/d;}' research/acer-contract/$f > work/all-src/$f
+          done
+          for pair in quant8:quant8-ix-rank l4_ix_rank:l4-ix-rank four_plane_ix_grid:four-plane-grid; do
+            rustup run 1.81.0 clippy-driver --edition=2021 -O -F unsafe_code -F clippy::float_arithmetic -F clippy::float_cmp -F clippy::cast_precision_loss "work/all-src/${pair%:*}.rs" -o "${pair#*:}"
+          done
+      - name: Verify original quant tuple and run matched learning controls
+        run: |
+          set -euo pipefail
+          python3 research/acer-contract/all_quant_ix.py work/all-00.bin work/all-07.bin work/all-08.bin work/all-09.bin | tee work/ALL-QUANT.hbp
+          rm work/all-{00,07,08,09}.bin
+          sha256sum work/ALL-QUANT.json work/ALL-*.bin > work/ALL-QUANT.sha256
+      - uses: actions/upload-artifact@v4
+        with:
+          name: acer-all-quant-neural-ix
+          path: |
+            work/ALL-QUANT.json
+            work/ALL-QUANT.hbp
+            work/ALL-QUANT.sha256
+            work/ALL-*.bin
+          retention-days: 7

@@ -1,0 +1,175 @@
+name: Wiki10 direct reversible Quant rooms
+on:
+  pull_request:
+    paths:
+      - 'research/original-quants/wiki10_direct_rooms.py'
+      - '.github/workflows/wiki10-direct-rooms.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  full-wiki10:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 50
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Verify original codec and compile
+        run: |
+          set -euo pipefail
+          test "$(git hash-object rust/src/main.rs)" = c836e8f0fc478d641c9fee00f38b5be6d5ba20c4
+          rustup toolchain install 1.81.0 --profile minimal --component clippy
+          mkdir -p work
+          rustup run 1.81.0 clippy-driver --edition=2021 -O -F unsafe_code -F clippy::float_arithmetic -F clippy::float_cmp -F clippy::cast_precision_loss rust/src/main.rs -o work/asolaria_codex
+          xz -dc master-key/masterkey.xz > work/key.raw
+          test "$(stat -c%s work/key.raw)" = 33554432
+      - name: Stream and verify all 10 billion bytes
+        run: python3 research/original-quants/wiki10_direct_rooms.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: wiki10-function-bank
+          path: derived/function-bank/
+          if-no-files-found: error
+          retention-days: 7
+          compression-level: 0
+      - uses: actions/upload-artifact@v4
+        with:
+          name: wiki10-quant-part-00
+          path: derived/part-00/
+          if-no-files-found: error
+          retention-days: 7
+          compression-level: 0
+      - uses: actions/upload-artifact@v4
+        with:
+          name: wiki10-quant-part-01
+          path: derived/part-01/
+          if-no-files-found: error
+          retention-days: 7
+          compression-level: 0
+      - uses: actions/upload-artifact@v4
+        with:
+          name: wiki10-quant-part-02
+          path: derived/part-02/
+          if-no-files-found: error
+          retention-days: 7
+          compression-level: 0
+      - uses: actions/upload-artifact@v4
+        with:
+          name: wiki10-quant-part-03
+          path: derived/part-03/
+          if-no-files-found: error
+          retention-days: 7
+          compression-level: 0
+      - uses: actions/upload-artifact@v4
+        with:
+          name: wiki10-quant-part-04
+          path: derived/part-04/
+          if-no-files-found: error
+          retention-days: 7
+          compression-level: 0
+      - uses: actions/upload-artifact@v4
+        with:
+          name: wiki10-quant-part-05
+          path: derived/part-05/
+          if-no-files-found: error
+          retention-days: 7
+          compression-level: 0
+      - uses: actions/upload-artifact@v4
+        with:
+          name: wiki10-quant-part-06
+          path: derived/part-06/
+          if-no-files-found: error
+          retention-days: 7
+          compression-level: 0
+      - uses: actions/upload-artifact@v4
+        with:
+          name: wiki10-quant-part-07
+          path: derived/part-07/
+          if-no-files-found: error
+          retention-days: 7
+          compression-level: 0
+      - uses: actions/upload-artifact@v4
+        with:
+          name: wiki10-quant-part-08
+          path: derived/part-08/
+          if-no-files-found: error
+          retention-days: 7
+          compression-level: 0
+      - uses: actions/upload-artifact@v4
+        with:
+          name: wiki10-quant-part-09
+          path: derived/part-09/
+          if-no-files-found: error
+          retention-days: 7
+          compression-level: 0
+      - uses: actions/upload-artifact@v4
+        with:
+          name: wiki10-quant-part-10
+          path: derived/part-10/
+          if-no-files-found: error
+          retention-days: 7
+          compression-level: 0
+      - uses: actions/upload-artifact@v4
+        with:
+          name: wiki10-quant-part-11
+          path: derived/part-11/
+          if-no-files-found: error
+          retention-days: 7
+          compression-level: 0
+      - uses: actions/upload-artifact@v4
+        with:
+          name: wiki10-quant-part-12
+          path: derived/part-12/
+          if-no-files-found: error
+          retention-days: 7
+          compression-level: 0
+      - uses: actions/upload-artifact@v4
+        with:
+          name: wiki10-quant-part-13
+          path: derived/part-13/
+          if-no-files-found: error
+          retention-days: 7
+          compression-level: 0
+      - uses: actions/upload-artifact@v4
+        with:
+          name: wiki10-quant-part-14
+          path: derived/part-14/
+          if-no-files-found: error
+          retention-days: 7
+          compression-level: 0
+      - uses: actions/upload-artifact@v4
+        with:
+          name: wiki10-quant-part-15
+          path: derived/part-15/
+          if-no-files-found: error
+          retention-days: 7
+          compression-level: 0
+      - uses: actions/upload-artifact@v4
+        with:
+          name: wiki10-quant-part-16
+          path: derived/part-16/
+          if-no-files-found: error
+          retention-days: 7
+          compression-level: 0
+      - uses: actions/upload-artifact@v4
+        with:
+          name: wiki10-quant-part-17
+          path: derived/part-17/
+          if-no-files-found: error
+          retention-days: 7
+          compression-level: 0
+      - uses: actions/upload-artifact@v4
+        with:
+          name: wiki10-quant-part-18
+          path: derived/part-18/
+          if-no-files-found: error
+          retention-days: 7
+          compression-level: 0
+      - uses: actions/upload-artifact@v4
+        with:
+          name: wiki10-quant-part-19
+          path: derived/part-19/
+          if-no-files-found: error
+          retention-days: 7
+          compression-level: 0

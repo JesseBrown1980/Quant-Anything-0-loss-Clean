@@ -1,0 +1,315 @@
+name: Recovered original Quant source integrity and native Stage2
+on:
+  pull_request:
+    paths:
+      - 'research/original-quants/**'
+      - '.github/workflows/original-quant-source-audit.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  native-stage2:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Check preserved source bytes and run original native contract
+        run: |
+          set -euo pipefail
+          count=0
+          for ledger in research/original-quants/SOURCE-PINS.hbp research/original-quants/RECOVERY2.hbp; do
+            while IFS='|' read -ra fields; do
+              [ "${fields[0]}" = SOURCE ] || continue
+              blob=; path=
+              for f in "${fields[@]}"; do
+                case "$f" in
+                  blob=*) blob=${f#blob=} ;;
+                  copy=*) path=${f#copy=} ;;
+                esac
+              done
+              test -n "$blob" && test -n "$path"
+              test "$(git hash-object "$path")" = "$blob"
+              count=$((count+1))
+            done < "$ledger"
+          done
+          test "$count" -eq 18
+          echo "ORIGINAL_SOURCE_BLOBS_PASS|files=$count"
+          rustup toolchain install 1.81.0 --profile minimal --component clippy
+          mkdir -p work
+          cp research/original-quants/recovered/qprism_cube_host8.rs.reference.txt work/stage2.rs
+          rustup run 1.81.0 clippy-driver --test --edition=2021 -O -F unsafe_code -F clippy::float_arithmetic -F clippy::float_cmp -F clippy::cast_precision_loss work/stage2.rs -o work/stage2
+          rustc +1.81.0 --test --edition=2021 -O --emit=llvm-ir work/stage2.rs -o work/stage2.ll
+          if grep -En ' = (fneg|fadd|fsub|fmul|fdiv|frem|fcmp|fptosi|fptoui|sitofp|uitofp|fpext|fptrunc) ' work/stage2.ll; then exit 1; fi
+          work/stage2
+          echo 'ORIGINAL_STAGE2_PASS|scope=HOST8_CONTRACT_AND_EXACT_REBASE|raw_body_inverse=NOT_CLAIMED|runtime=RUST_1_81'
+      - name: Bounded original Glyph Hyperstack and Stage2 freeze-play
+        run: |
+          set -euo pipefail
+          cp research/original-quants/recovered/glyph_hyperstack_first_floor_v1.py.reference.txt work/glyph.py
+          cat > work/rebase.rs <<'RS'
+          #[path="stage2.rs"] mod stage2;
+          use std::io::{self, Read, Write};
+          fn main() {
+              let mut raw=Vec::new();
+              io::stdin().read_to_end(&mut raw).unwrap();
+              let mut out=io::stdout().lock();
+              match std::env::args().nth(1).as_deref() {
+                  Some("encode") => {
+                      for s in stage2::transcode_256_to_1024(&raw) {
+                          out.write_all(&s.to_be_bytes()).unwrap();
+                      }
+                  }
+                  Some("decode") => {
+                      assert_eq!(raw.len()%2,0);
+                      let n:usize=std::env::args().nth(2).unwrap().parse().unwrap();
+                      let s:Vec<u16>=raw.chunks_exact(2).map(|b|u16::from_be_bytes([b[0],b[1]])).collect();
+                      assert!(s.iter().all(|&x|x<1024));
+                      let restored=stage2::transcode_1024_to_256(&s,n);
+                      assert_eq!(restored.len(),n);
+                      assert_eq!(stage2::transcode_256_to_1024(&restored),s);
+                      out.write_all(&restored).unwrap();
+                  }
+                  _ => panic!("mode")
+              }
+          }
+          RS
+          rustc +1.81.0 --edition=2021 -O -F unsafe_code work/rebase.rs -o work/rebase
+          cat > work/freeze_play.py <<'PY'
+          import hashlib, struct, subprocess, sys
+          from pathlib import Path
+          from collections import Counter
+          import glyph
+          root=Path(__file__).resolve().parent
+          def sha(x): return hashlib.sha256(x).digest()
+          def u16s(xs): return b''.join(struct.pack('>H',x) for x in xs)
+          def rebase(mode, data, n=None):
+              cmd=[str(root/'rebase'),mode]
+              if n is not None: cmd.append(str(n))
+              return subprocess.run(cmd,input=data,stdout=subprocess.PIPE,check=True).stdout
+          # Bounded byte-input reproduction of the historical Q8 sketch.
+          # Products are exactly representable in binary64 for all these indices.
+          # Integer-rational rounding, no claim of full historical IEEE oracle parity.
+          def q8(raw):
+              assert len(raw)<=(1<<20)
+              p=[0]*1024
+              for i,b in enumerate(raw):
+                  h=(i*2654435761)&0xffffffff
+                  p[h&1023]+= -b if h&0x80000000 else b
+              m=max(map(abs,p))
+              turbo=bytearray(); signs=bytearray(128); zeta=bytearray(); hist=[0]*256
+              for j,x in enumerate(p):
+                  q=(254*x+m)//(2*m) if m else 0
+                  turbo.append(q&255)
+                  if x<0: signs[j//8]|=1<<(j%8)
+                  a=abs(x)
+                  z=15
+                  if a and a*10**9>=m:
+                      z=0
+                      while z<15 and (a<<(z+1))<=m: z+=1
+                  zeta.append(z)
+                  hist[(q+128)&255]+=1
+              return bytes(turbo+signs+zeta)+struct.pack('<256I',*hist)
+          # Accounting-only archive framing, not a new compression operator.
+          # Header: magic, source length, rule count, token count, full source digest, tuple digest.
+          H=struct.Struct('>4sQII32s32s')
+          def play(path):
+              blob=path.read_bytes()
+              magic,n,nr,nt,digest,td=H.unpack_from(blob)
+              assert magic==b'QF01' and nr<=30
+              pos=H.size
+              tuple_=blob[pos:pos+3200]; pos+=3200
+              assert len(tuple_)==3200 and sha(tuple_)==td
+              rules=[]
+              for k in range(nr):
+                  new,l,r=struct.unpack_from('>HHH',blob,pos);pos+=6
+                  assert new==1024+k and l<new and r<new
+                  rules.append(dict(new_id=new,left=l,right=r))
+              assert len(blob)==pos+2*nt
+              tokens=[x[0] for x in struct.iter_unpack('>H',blob[pos:])]
+              assert all(t<1024+nr for t in tokens)
+              base=glyph._expand_tokens(tokens,rules)
+              raw=glyph.behcs1024_decode(dict(orig_len=n,glyphs=base))
+              assert sha(raw)==digest and q8(raw)==tuple_
+              sys.stdout.buffer.write(raw)
+          if len(sys.argv)>1:
+              play(Path(sys.argv[1]));sys.exit(0)
+          fixtures={
+              'repeat':(b'ABCD'*2048),
+              'structured':(b'<page><title>Alpha</title><text>repeat words and symbols.</text></page>\n'*120),
+              'hash_control':b''.join(sha(i.to_bytes(4,'big')) for i in range(256)),
+              'unaligned':(b'0123456789'*819)+b'xyz',
+          }
+          for name,raw in fixtures.items():
+              row=glyph._train_cube(name,raw,glyph.CANONICAL_SEATS[0],30,1)
+              rules=row['accepted_merges']; tokens=row['final_tokens']
+              assert row['restore'] and len(row['passes'])==30
+              assert all(p['measurement_restore'] for p in row['passes'])
+              assert 2*len(row['frame']['glyphs'])-2*len(tokens)-6*len(rules)==sum(r['net_gain'] for r in rules)
+              tuple_=q8(raw)
+              assert len(tuple_)==3200
+              symbols=rebase('encode',tuple_)
+              assert len(symbols)==5120 and rebase('decode',symbols,3200)==tuple_
+              # The Rust rebase is also checked against the original glyph reference on raw padded groups.
+              padded=raw+b'\0'*((-len(raw))%5)
+              assert rebase('encode',padded)==u16s(row['frame']['glyphs'])
+              frozen=b''.join(struct.pack('>HHH',r['new_id'],r['left'],r['right']) for r in rules)
+              stream=u16s(tokens)
+              archive=H.pack(b'QF01',len(raw),len(rules),len(tokens),sha(raw),sha(tuple_))+tuple_+frozen+stream
+              path=root/(name+'.qf');path.write_bytes(archive)
+              restored=subprocess.run([sys.executable,__file__,str(path)],stdout=subprocess.PIPE,check=True).stdout
+              assert restored==raw
+              # Remove one final byte; fresh playback must reject.
+              bad=root/(name+'.bad');bad.write_bytes(archive[:-1])
+              assert subprocess.run([sys.executable,__file__,str(bad)],stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL).returncode!=0
+              print(f'FREEZEPLAY|case={name}|raw={len(raw)}|passes=30|rules={len(rules)}|base_u16={2*len(row["frame"]["glyphs"])}|frozen_catalog={len(frozen)}|frozen_tokens={len(stream)}|tuple={len(tuple_)}|header={H.size}|total={len(archive)}|bpc_exact={8*len(archive)}/{len(raw)}|sha256={sha(raw).hex()}|restore=PASS|truncation=REJECTED|json=0',flush=True)
+          print('BOUNDED_FREEZEPLAY_PASS|scope=ORIGINAL_GLYPH_ORACLE_AND_NATIVE_STAGE2_REBASE|q8=BOUNDED_INTEGER_REPRODUCTION_NOT_IEEE_PARITY|runtime=PYTHON_ORACLE_PLUS_RUST_1_81|archive=EXPERIMENTAL_ACCOUNTING_FRAME|recursive_jesse_quant=NOT_CLAIMED|json=0')
+          PY
+          python3 work/freeze_play.py
+      - name: Frozen catalog cross-payload and two-rung acceptance
+        run: |
+          set -euo pipefail
+          cat > work/shared_play.py <<'PY'
+          import hashlib, struct, subprocess, sys, time
+          from pathlib import Path
+          import glyph
+          root=Path(__file__).resolve().parent
+          def sha(x): return hashlib.sha256(x).digest()
+          def pack(xs): return b''.join(struct.pack('>H',x) for x in xs)
+          def unpack(b):
+              assert len(b)%2==0
+              return [x[0] for x in struct.iter_unpack('>H',b)]
+          def native(mode,b,n=None):
+              cmd=[str(root/'rebase'),mode]
+              if n is not None: cmd.append(str(n))
+              return subprocess.run(cmd,input=b,stdout=subprocess.PIPE,check=True).stdout
+          def q8(raw):
+              assert len(raw)<=(1<<20)
+              p=[0]*1024
+              for i,b in enumerate(raw):
+                  h=(i*2654435761)&0xffffffff
+                  p[h&1023]+= -b if h&0x80000000 else b
+              m=max(map(abs,p))
+              turbo=bytearray(); signs=bytearray(128); zeta=bytearray(); hist=[0]*256
+              for j,x in enumerate(p):
+                  q=(254*x+m)//(2*m) if m else 0
+                  turbo.append(q&255)
+                  if x<0: signs[j//8]|=1<<(j%8)
+                  a=abs(x)
+                  z=15
+                  if a and a*10**9>=m:
+                      z=0
+                      while z<15 and (a<<(z+1))<=m: z+=1
+                  zeta.append(z)
+                  hist[(q+128)&255]+=1
+              return bytes(turbo+signs+zeta)+struct.pack('<256I',*hist)
+          def train(name,raw):
+              r=glyph._train_cube(name,raw,glyph.CANONICAL_SEATS[0],30,1)
+              assert r['restore'] and all(p['measurement_restore'] for p in r['passes'])
+              return r
+          def rules_bytes(rules):
+              return b''.join(struct.pack('>HHH',r['new_id'],r['left'],r['right']) for r in rules)
+          def catalog(blob):
+              assert len(blob)%6==0 and len(blob)<=180
+              rules=[]
+              for k,(new,l,r) in enumerate(struct.iter_unpack('>HHH',blob)):
+                  assert new==1024+k and l<new and r<new
+                  rules.append(dict(new_id=new,left=l,right=r))
+              return rules
+          def encode(raw,rules):
+              tokens=glyph.behcs1024_encode(raw)['glyphs']
+              for r in rules:
+                  tokens,_=glyph._replace_pair(tokens,(r['left'],r['right']),r['new_id'])
+              return pack(tokens)
+          def decode(b,rules,n):
+              tokens=unpack(b)
+              assert all(t<1024+len(rules) for t in tokens)
+              expected=((n+4)//5)*4
+              # Independent expansion bound checked before allocation.
+              sizes=[1]*1024
+              for r in rules: sizes.append(sizes[r['left']]+sizes[r['right']])
+              assert sum(sizes[t] for t in tokens)==expected
+              base=glyph._expand_tokens(tokens,rules)
+              padded=native('decode',pack(base),((n+4)//5)*5)
+              assert not any(padded[n:])
+              raw=padded[:n]
+              assert glyph.behcs1024_decode(dict(orig_len=n,glyphs=base))==raw
+              return raw
+          # Catalog frozen before holdout construction. No training body needed by play.
+          # Shared file has count/length framing; each record binds full catalog, source, tuple hashes.
+          CH=struct.Struct('>4sHH')
+          RH=struct.Struct('>4sBQQI32s32s32s')
+          def readcat(b):
+              magic,a,c=CH.unpack_from(b)
+              assert magic==b'QC02' and len(b)==CH.size+a+c
+              return catalog(b[CH.size:CH.size+a]),catalog(b[CH.size+a:])
+          def record(raw,stream,level,firstlen,cat):
+              t=q8(raw)
+              return RH.pack(b'QR02',level,len(raw),firstlen,len(stream),sha(raw),sha(t),sha(cat))+t+stream
+          def restore(catpath,recpath):
+              cat=catpath.read_bytes(); a,b=readcat(cat)
+              rec=recpath.read_bytes()
+              magic,l,n,firstlen,nt,sh,th,ch=RH.unpack_from(rec)
+              assert magic==b'QR02' and l in (1,2) and ch==sha(cat)
+              t=rec[RH.size:RH.size+3200];s=rec[RH.size+3200:]
+              assert len(t)==3200 and sha(t)==th and len(s)==nt
+              assert n<=65536 and firstlen<=2*((n+4)//5)*4
+              if l==2: s=decode(s,b,firstlen)
+              else: assert len(s)==firstlen
+              raw=decode(s,a,n)
+              assert sha(raw)==sh and q8(raw)==t
+              return raw
+          if len(sys.argv)>1:
+              sys.stdout.buffer.write(restore(Path(sys.argv[1]),Path(sys.argv[2])))
+              sys.exit(0)
+          training=b''.join(f'<page><title>Training {i:03d}</title><text>repeat words and symbols; shared language.</text></page>\n'.encode() for i in range(100))
+          one=train('shared-train-rung1',training)
+          a=one['accepted_merges']
+          tr1=encode(training,a)
+          assert tr1==pack(one['final_tokens']) and decode(tr1,a,len(training))==training
+          two=train('shared-train-rung2',tr1)
+          b=two['accepted_merges']
+          assert decode(encode(tr1,b),b,len(tr1))==tr1
+          ab,bb=rules_bytes(a),rules_bytes(b)
+          cat=CH.pack(b'QC02',len(ab),len(bb))+ab+bb
+          catpath=root/'shared.qc';catpath.write_bytes(cat)
+          training_sha=sha(training).hex()
+          print(f'FROZEN_CATALOG|training_bytes={len(training)}|training_sha={training_sha}|rung1_rules={len(a)}|rung2_rules={len(b)}|catalog_bytes={len(cat)}|catalog_sha={sha(cat).hex()}|training_passes=60|json=0',flush=True)
+          del one,two,training,tr1
+          # Unseen payloads: disjoint title range, altered alignment, dissimilar and pseudorandom controls.
+          fixtures={
+              'same_family':b''.join(f'<page><title>Testing {i:03d}</title><text>repeat words and symbols; shared language.</text></page>\n'.encode() for i in range(200,300)),
+              'shifted_family':b'!' + b''.join(f'<page><title>Testing {i:03d}</title><text>repeat words and symbols; shared language.</text></page>\n'.encode() for i in range(300,400)),
+              'other_text':b''.join(f'entry {i:03d}: blue rivers carry water under a bridge.\n'.encode() for i in range(200)),
+              'hash_control':b''.join(sha(i.to_bytes(4,'big')) for i in range(256)),
+          }
+          # Cold reference is trained only after frozen-only records have been produced.
+          rows=[];total_n=total_1=total_2=total_best=total_cold=0
+          for name,raw in fixtures.items():
+              assert sha(raw).hex()!=training_sha
+              start=time.perf_counter_ns()
+              s1=encode(raw,a);s2=encode(s1,b)
+              enc_ns=time.perf_counter_ns()-start
+              r1=record(raw,s1,1,len(s1),cat);r2=record(raw,s2,2,len(s1),cat)
+              for level,rec in ((1,r1),(2,r2)):
+                  p=root/(name+str(level)+'.qr');p.write_bytes(rec)
+                  restored=subprocess.run([sys.executable,__file__,str(catpath),str(p)],stdout=subprocess.PIPE,check=True).stdout
+                  assert restored==raw
+              p=root/(name+'1.qr')
+              badcat=root/'wrong.qc';badcat.write_bytes(cat[:-1]+bytes([cat[-1]^1]))
+              badrec=root/'bad.qr';badrec.write_bytes(r1[:-1]+bytes([r1[-1]^1]))
+              for cp,rp in ((badcat,p),(catpath,badrec)):
+                  assert subprocess.run([sys.executable,__file__,str(cp),str(rp)],stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL).returncode!=0
+              rows.append((name,raw,s1,s2,r1,r2,enc_ns))
+          assert catpath.read_bytes()==cat
+          for name,raw,s1,s2,r1,r2,enc_ns in rows:
+              cold=train('cold-'+name,raw)
+              cold_bytes=84+3200+6*len(cold['accepted_merges'])+2*len(cold['final_tokens'])
+              best=min(len(r1),len(r2))
+              total_n+=len(raw);total_1+=len(r1);total_2+=len(r2);total_best+=best;total_cold+=cold_bytes
+              print(f'SHARED_PLAY|case={name}|raw={len(raw)}|rung1_stream={len(s1)}|rung2_stream={len(s2)}|record1={len(r1)}|record2={len(r2)}|record_best={best}|standalone_best={best+len(cat)}|cold_archive={cold_bytes}|cold_rules={len(cold["accepted_merges"])}|encode_ns_both={enc_ns}|holdout_training_passes=0|restore_both=PASS|mutants=2_REJECTED|json=0',flush=True)
+          print(f'SHARED_TOTAL|raw={total_n}|catalog={len(cat)}|rung1={total_1+len(cat)}|rung2={total_2+len(cat)}|selected={total_best+len(cat)}|marginal={total_best}|cold={total_cold}|header_per_record={RH.size}|tuple_per_record=3200|selection=MIN_SERIALIZED_BYTES|json=0')
+          print('SHARED_FREEZE_PLAY_PASS|scope=FROZEN_ORIGINAL_MERGE_RULES_AND_EXPERIMENTAL_TWO_RUNG_COMPOSITION|historical_recursive_jesse_quant_parity=NOT_CLAIMED|full_q8_ieee_parity=NOT_CLAIMED|json=0')
+          PY
+          python3 work/shared_play.py

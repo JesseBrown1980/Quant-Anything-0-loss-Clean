@@ -1,0 +1,71 @@
+name: Acer White Room persistent learning feedback
+on:
+  pull_request:
+    paths:
+      - 'research/acer-contract/white_room_*'
+      - '.github/workflows/acer-white-room-feedback.yml'
+permissions:
+  contents: read
+  actions: read
+jobs:
+  experiment:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Authenticate original White Room and HBP source
+        run: |
+          set -euo pipefail
+          mkdir -p work/original
+          gh api repos/JesseBrown1980/asolaria-whiteroom-engine/git/blobs/8bf9fa4a5cd56cb65989f792c01cc931e69f8726 --jq .content | base64 -d > work/original/white-room.mjs
+          test "$(git hash-object work/original/white-room.mjs)" = 8bf9fa4a5cd56cb65989f792c01cc931e69f8726
+          gh api repos/JesseBrown1980/asolaria-hbi-hbp/git/blobs/907bec401f17875a3352f6ce5368ce3389590729 --jq .content | base64 -d > work/original/hbp.rs
+          test "$(git hash-object work/original/hbp.rs)" = 907bec401f17875a3352f6ce5368ce3389590729
+      - name: Compile original HBP verifier and recovered G3 projection
+        run: |
+          set -euo pipefail
+          rustup toolchain install 1.81.0 --profile minimal --component clippy
+          rustup run 1.81.0 clippy-driver --edition=2021 -O -F unsafe_code -F clippy::float_arithmetic -F clippy::float_cmp -F clippy::cast_precision_loss --crate-type rlib --crate-name hbp work/original/hbp.rs -o work/original/libhbp.rlib
+          rustup run 1.81.0 clippy-driver --edition=2021 -O -F unsafe_code -F clippy::float_arithmetic -F clippy::float_cmp -F clippy::cast_precision_loss --extern hbp=work/original/libhbp.rlib research/acer-contract/white_room_ledger.rs -o white-room-ledger
+          rustup run 1.81.0 clippy-driver --edition=2021 -O -F unsafe_code -F clippy::float_arithmetic -F clippy::float_cmp -F clippy::cast_precision_loss research/acer-contract/g3_jl_grid.rs -o g3-grid
+      - name: Authenticate bounded training and disjoint held-out samples
+        run: |
+          set -euo pipefail
+          gh run download 46926623265 -n acer-ix-native-bank -D work
+          sha256sum -c work/GLYPH-BANK.sha256
+          chmod +x work/ix work/asolaria_codex
+          for p in 00 11 12 13; do
+            gh run download 46547067299 -n wiki10-quant-part-$p -D input-$p
+          done
+          xz -dc master-key/masterkey.xz > work/key.raw
+          python3 - <<'PY'
+          from pathlib import Path
+          code=Path("research/acer-contract/ix_train.py").read_text()
+          prefix=code.split("\naudit_registry()\n",1)
+          assert len(prefix)==2
+          exec(prefix[0])
+          for p in ("00","11","12","13"):
+              sample(p,1000000,work/f"wr-{p}.bin")
+          PY
+          test "$(sha256sum work/wr-00.bin | cut -d ' ' -f1)" = 2398ef6550071ffb315e50e02d466eba60dbba8e98abbb401fcaaa907c58b917
+      - name: Measure persistent learning with exact frozen playback
+        run: |
+          set -euo pipefail
+          python3 research/acer-contract/white_room_feedback.py work/wr-00.bin work/wr-11.bin work/wr-12.bin work/wr-13.bin | tee work/WHITE-ROOM-FINAL.hbp
+          rm work/wr-{00,11,12,13}.bin
+          sha256sum work/WR-*.hbp work/WR-*.bin work/WHITE-ROOM-FINAL.json > work/WHITE-ROOM.sha256
+      - uses: actions/upload-artifact@v4
+        with:
+          name: acer-white-room-feedback
+          path: |
+            work/WR-*.hbp
+            work/WR-*.bin
+            work/WHITE-ROOM-FINAL.json
+            work/WHITE-ROOM-FINAL.hbp
+            work/WHITE-ROOM.sha256
+          retention-days: 7

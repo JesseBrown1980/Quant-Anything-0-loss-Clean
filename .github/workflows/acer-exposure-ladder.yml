@@ -1,0 +1,141 @@
+name: Acer repeated exposure and PID registry validation
+on:
+  pull_request:
+    paths:
+      - 'research/acer-contract/exposure_*'
+      - '.github/workflows/acer-exposure-ladder.yml'
+permissions:
+  contents: read
+  actions: read
+jobs:
+  bank:
+    runs-on: ubuntu-24.04
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Reuse verified original alphabet and context learner
+        run: |
+          set -euo pipefail
+          mkdir -p work
+          gh run download 46752856389 -n acer-context-native-bank -D work
+          sha256sum -c work/GLYPH-BANK.sha256
+          test "$(git hash-object rust/src/main.rs)" = c836e8f0fc478d641c9fee00f38b5be6d5ba20c4
+          test "$(git hash-object research/joined-quant/path2.rs)" = c62cf03000b6dade20362b1baacea429d281e031
+          rustup toolchain install 1.81.0 --profile minimal --component clippy
+          cp rust/src/main.rs work/room_core.rs
+          cat research/acer-contract/sync_range.rs >> work/room_core.rs
+          cp research/joined-quant/path2.rs work/
+          sed 's/^fn main()/fn previous_sync_main()/' research/acer-contract/sync_online.rs > work/exposure.rs
+          cat research/acer-contract/context_mixer.rs >> work/exposure.rs
+          sed 's/^fn main()/fn previous_glyph_main()/;s/let mut state=Learner::new(10,prior,neural);/let mut state=Learner2::new(10,prior,neural);/' research/acer-contract/learned_glyph_sync.rs >> work/exposure.rs
+          cat research/acer-contract/exposure_ladder.rs >> work/exposure.rs
+          rustup run 1.81.0 clippy-driver --edition=2021 -O -F unsafe_code -F clippy::float_arithmetic -F clippy::float_cmp -F clippy::cast_precision_loss work/exposure.rs -o work/exposure
+          python3 -c 'from pathlib import Path;Path("work/smoke").write_bytes(bytes(range(256))*260)'
+          for prior in cold work/NEURAL-PRIOR.bin; do
+            work/exposure encode work/GLYPH-MERGES.bin "$prior" 3 work/smoke < work/smoke > work/test.arc 2> work/e
+            work/exposure decode work/GLYPH-MERGES.bin "$prior" 3 work/smoke < work/test.arc > work/back 2> work/d
+            cmp work/back work/smoke
+            sed 's/phase=encode/phase=decode/' work/e | cmp - work/d
+            cp work/smoke work/wrong
+            printf x >> work/wrong
+            if work/exposure decode work/GLYPH-MERGES.bin "$prior" 3 work/wrong < work/test.arc >/dev/null 2>/dev/null; then exit 1; fi
+          done
+          echo 'EXPOSURE_SMOKE|exact=2|state_match=2|wrong_seed_rejected=2'
+      - uses: actions/upload-artifact@v4
+        with:
+          name: acer-exposure-native-bank
+          path: |
+            work/exposure
+            work/asolaria_codex
+            work/GLYPH-MERGES.bin
+            work/NEURAL-PRIOR.bin
+            work/alphabet-1024.json
+            work/GLYPH-BANK.sha256
+          retention-days: 7
+  compare:
+    needs: bank
+    strategy:
+      fail-fast: false
+      max-parallel: 12
+      matrix:
+        rounds: [0, 1, 3, 9, 27, 81]
+        neural: [0, 1]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          repository: JesseBrown1980/quants-from-ACER-explained-and-listed
+          ref: 3be1982805d9ec703653c7d76ffff83f91fb1ee5
+          path: acer
+          persist-credentials: false
+          sparse-checkout: data/tuple-engines.hbp
+          sparse-checkout-cone-mode: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: acer-exposure-native-bank
+          path: work
+      - name: Verify Acer registration and authenticated samples
+        run: |
+          set -euo pipefail
+          chmod +x work/exposure work/asolaria_codex
+          sha256sum -c work/GLYPH-BANK.sha256
+          test "$(git hash-object acer/data/tuple-engines.hbp)" = b3399490d9d99bd96b09c3f1577ad2bed67bc2c3
+          xz -dc master-key/masterkey.xz > work/key.raw
+          gh run download 46547067299 -n wiki10-quant-part-00 -D input-00
+          gh run download 46547067299 -n wiki10-quant-part-19 -D input-19
+          python3 research/acer-contract/exposure_part.py ${{ matrix.rounds }} ${{ matrix.neural }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: acer-exposure-${{ matrix.rounds }}-${{ matrix.neural }}
+          path: evidence/
+          retention-days: 7
+  fan-in:
+    needs: compare
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: acer-exposure-[0-9]*
+          path: results
+      - name: Verify 24 exact independent replays and report charged learning curve
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          from pathlib import Path
+          def fields(s):return dict(x.split("=",1) for x in s.strip().split("|")[1:] if "=" in x)
+          rows={}
+          regs=set()
+          for p in Path("results").glob("*/RESULT.hbp"):
+              regs.add((p.parent/"PID-BINDING.hbp").read_text())
+              for line in p.read_text().splitlines():
+                  r=fields(line);key=(int(r["rounds"]),int(r["neural"]),r["target"])
+                  assert key not in rows and r["reverse"]=="EXACT" and r["updates_stored"]=="0"
+                  assert int(r["fully_charged_bytes"])==sum(int(r[k]) for k in ("archive_bytes","seed_bytes_charged","fixed_decoder_dictionary_prior_bytes"))
+                  rows[key]=r
+          assert len(rows)==24 and len(regs)==1
+          for target in ("repeat","heldout"):
+              assert len({r["target_sha256"] for k,r in rows.items() if k[2]==target})==1
+          for (n,m,t),r in sorted(rows.items()):
+              assert r["initial_state_sha256"]==rows[n,m,"repeat"]["initial_state_sha256"]
+              base=rows[0,m,t]
+              print(f"EXPOSURE_CURVE|rounds={n}|neural={m}|target={t}|target_bytes={r['target_bytes']}|archive_bytes={r['archive_bytes']}|charged_bytes={r['fully_charged_bytes']}|archive_saved_vs_cold={int(base['archive_bytes'])-int(r['archive_bytes'])}|net_saved_vs_cold={int(base['fully_charged_bytes'])-int(r['fully_charged_bytes'])}|state={r['initial_state_sha256']}")
+          seal="EXPOSURE_FANIN|exact_replays=24|rounds=0,1,3,9,27,81|neural_arms=2|seed_bytes=1048320|heldout_bytes=8386560|seed_charge=FULL_RAW_ONCE_PER_TARGET|updates_stored=0|live_engine_execution=NOT_CLAIMED|dictionary=FROZEN|new_training=PROBABILITY_AND_MIXER_ONLY"
+          print(seal)
+          Path("EXPOSURE-FANIN.hbp").write_text(seal+"\n"+next(iter(regs))+"".join(p.read_text() for p in sorted(Path("results").glob("*/RESULT.hbp"))))
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: acer-exposure-fanin
+          path: EXPOSURE-FANIN.hbp
+          retention-days: 7

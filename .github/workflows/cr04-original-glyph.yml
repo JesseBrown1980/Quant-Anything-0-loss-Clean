@@ -1,0 +1,39 @@
+name: CR04 original glyph oracle and enwik holdout samples
+on:
+  pull_request:
+    paths:
+      - 'research/original-quants/cr04_original_oracle.py'
+      - '.github/workflows/cr04-original-glyph.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  oracle:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Verify source and evaluate original glyph trainer
+        run: |
+          set -euo pipefail
+          test "$(git hash-object research/original-quants/recovered/glyph_hyperstack_first_floor_v1.py.reference.txt)" = da32fa173004ff21b836b459a8497567eaee59e7
+          python3 research/original-quants/cr04_original_oracle.py
+      - name: Held-out enwik8 and enwik9 samples if corpus reachable
+        run: |
+          set -euo pipefail
+          mkdir -p work
+          for n in 8 9; do
+            if curl --fail --location --retry 1 --connect-timeout 15 --max-time 240 "https://mattmahoney.net/dc/enwik${n}.zip" -o "work/enwik${n}.zip"; then
+              sha256sum "work/enwik${n}.zip"
+              python3 - "work/enwik${n}.zip" "${n}" <<'PY'
+          import sys,zipfile
+          with zipfile.ZipFile(sys.argv[1]) as z:
+              assert z.getinfo('enwik'+sys.argv[2]).file_size == 10**int(sys.argv[2])
+          PY
+              python3 research/original-quants/cr04_original_oracle.py "work/enwik${n}.zip"
+            else
+              echo "CORPUS_UNAVAILABLE|enwik${n}|NO_MEASURED_RESULT"
+            fi
+          done

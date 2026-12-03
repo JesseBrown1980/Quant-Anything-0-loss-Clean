@@ -1,0 +1,160 @@
+name: Acer frozen discovered glyph bank Wiki10
+on:
+  pull_request:
+    paths:
+      - 'research/acer-contract/frozen_growth*'
+      - '.github/workflows/acer-frozen-growth.yml'
+permissions:
+  contents: read
+  actions: read
+jobs:
+  bank:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          repository: JesseBrown1980/quants-from-ACER-explained-and-listed
+          ref: 3be1982805d9ec703653c7d76ffff83f91fb1ee5
+          path: acer
+          persist-credentials: false
+          sparse-checkout: data/tuple-engines.hbp
+          sparse-checkout-cone-mode: false
+      - name: Reproduce nine-exposure dictionary and freeze it
+        run: |
+          set -euo pipefail
+          mkdir -p work
+          gh run download 46752856389 -n acer-context-native-bank -D work
+          sha256sum -c work/GLYPH-BANK.sha256
+          chmod +x work/context work/asolaria_codex
+          gh run download 46774184776 -n acer-growth-fanin -D growth-receipt
+          gh run download 46547067299 -n wiki10-quant-part-00 -D input-00
+          xz -dc master-key/masterkey.xz > work/key.raw
+          test "$(git hash-object research/acer-contract/growth_ladder.rs)" = f62eda80c476f8a8fe9ed8c9f04156d967b8986f
+          rustup toolchain install 1.81.0 --profile minimal --component clippy
+          cp rust/src/main.rs work/room_core.rs
+          cat research/acer-contract/sync_range.rs >> work/room_core.rs
+          cp research/joined-quant/path2.rs work/
+          sed 's/^fn main()/fn previous_sync_main()/' research/acer-contract/sync_online.rs > work/freeze.rs
+          cat research/acer-contract/context_mixer.rs >> work/freeze.rs
+          sed 's/^fn main()/fn previous_glyph_main()/;s/let mut state=Learner::new(10,prior,neural);/let mut state=Learner2::new(10,prior,neural);/' research/acer-contract/learned_glyph_sync.rs >> work/freeze.rs
+          sed 's/^fn main()/fn previous_growth_main()/' research/acer-contract/growth_ladder.rs >> work/freeze.rs
+          cat research/acer-contract/frozen_growth.rs >> work/freeze.rs
+          rustup run 1.81.0 clippy-driver --edition=2021 -O -F unsafe_code -F clippy::float_arithmetic -F clippy::float_cmp -F clippy::cast_precision_loss work/freeze.rs -o work/freeze
+          python3 research/acer-contract/frozen_growth_bank.py
+          sha256sum work/FROZEN-MERGES.bin work/alphabet-1024.json work/context work/asolaria_codex > work/GLYPH-BANK.sha256
+          python3 -c 'import sys;sys.stdout.buffer.write(bytes(range(256))*260)' > work/smoke
+          work/context encode work/FROZEN-MERGES.bin cold < work/smoke > work/smoke.arc 2> work/e
+          work/context decode work/FROZEN-MERGES.bin cold < work/smoke.arc > work/back 2> work/d
+          cmp work/back work/smoke
+          sed 's/phase=encode/phase=decode/' work/e | cmp - work/d
+          echo 'FROZEN_SMOKE|source=EXACT|state=EXACT|decoder_seed_bytes=0'
+      - uses: actions/upload-artifact@v4
+        with:
+          name: acer-frozen-growth-bank
+          path: |
+            work/context
+            work/asolaria_codex
+            work/FROZEN-MERGES.bin
+            work/alphabet-1024.json
+            work/GLYPH-BANK.sha256
+            work/FROZEN-GROWTH.hbp
+          retention-days: 7
+  compare:
+    needs: bank
+    strategy:
+      fail-fast: false
+      max-parallel: 20
+      matrix:
+        part: ["part-00", "part-01", "part-02", "part-03", "part-04", "part-05", "part-06", "part-07", "part-08", "part-09", "part-10", "part-11", "part-12", "part-13", "part-14", "part-15", "part-16", "part-17", "part-18", "part-19"]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      PART: ${{ matrix.part }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: acer-frozen-growth-bank
+          path: work
+      - name: Reuse authenticated source partition and earlier acceptance receipt
+        run: |
+          set -euo pipefail
+          chmod +x work/context work/asolaria_codex
+          sha256sum -c work/GLYPH-BANK.sha256
+          xz -dc master-key/masterkey.xz > work/key.raw
+          gh run download 46547067299 -n wiki10-quant-$PART -D input
+          gh run download 46752856389 -n acer-context-fanin -D prior
+      - name: Compare learned alphabet arms with source-free exact replay
+        run: python3 research/acer-contract/frozen_growth_part.py "$PART"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: acer-frozen-growth-part-${{ matrix.part }}
+          path: derived/
+          retention-days: 7
+          compression-level: 0
+  fan-in:
+    needs: compare
+    runs-on: ubuntu-24.04
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: acer-frozen-growth-part-*
+          path: results
+      - name: Verify every source hash and full storage accounting
+        run: |
+          set -euo pipefail
+          gh run download 46547067299 -n wiki10-function-bank -D original
+          gh run download 46752856389 -n acer-context-fanin -D prior
+          python3 - <<'PY'
+          from pathlib import Path
+          def fields(s):return dict(x.split("=",1) for x in s.strip().split("|")[1:] if "=" in x)
+          old={f"part-{int(r['part']):02d}":r for r in [fields(l) for l in Path("original/MANIFEST.hbp").read_text().splitlines() if l.startswith("W10_PART|")]}
+          paths=sorted(Path("results").glob("*/RESULT.hbp"))
+          assert len(paths)==len(old)==20
+          arms={k:[] for k in ("frozen-growth",)}
+          selected=0;previous=0;accepted=0;seen=set();dicts=set()
+          for p in paths:
+              lines=p.read_text().splitlines();assert len(lines)==2
+              rows=[fields(lines[0])];s=fields(lines[1]);part=s["part"]
+              assert part not in seen and part in old;seen.add(part)
+              assert {r["arm"] for r in rows}==set(arms)
+              for r in rows:
+                  assert r["part"]==part and r["raw_sha256"]==old[part]["raw_sha256"] and int(r["raw_bytes"])==500000000
+                  assert r["reverse"]=="EXACT" and r["updates_stored"]=="0"
+                  dicts.add(r["dictionary_sha256"]);arms[r["arm"]].append(r)
+              before=int(s["previous_selected_bytes"]);previous+=before
+              cost=int(s["selected_cost_before_receipt"])
+              if s["winner"]!="PREVIOUS":
+                  assert cost+p.stat().st_size<before
+                  accepted+=1;selected+=cost+p.stat().st_size
+              else:selected+=before
+          assert len(dicts)==1
+          oldseal=fields(Path("prior/CONTEXT-FANIN.hbp").read_text().splitlines()[0])
+          assert previous==int(oldseal["selected_bytes"])
+          for arm,rows in arms.items():
+              assert sum(int(r["raw_bytes"]) for r in rows)==10000000000
+              heldout=[r for r in rows if r["part"]!="part-00"]
+              print(f"FROZEN_ARM|arm={arm}|raw_bytes=10000000000|symbols={sum(int(r['symbols']) for r in rows)}|archive_bytes={sum(int(r['archive_bytes']) for r in rows)}|decoder_dictionary_prior_charge={sum(int(r['decoder_dictionary_prior_charge']) for r in rows)}|heldout_source_bytes=9500000000|heldout_archive_bytes={sum(int(r['archive_bytes']) for r in heldout)}|reverse=EXACT|state_match=20")
+          seal=f"FROZEN_FANIN|raw_bytes=10000000000|arms=1|exact_part_arm_replays=20|previous_selected_bytes={previous}|selected_bytes={selected}|newly_accepted={accepted}|updates_stored=0|learned_merges=768|train_bytes=10000000|holdout_parts=19|scope=PARTITION_LOCAL_STATE_FRAME_LOCAL_TOKENIZER|dictionary=FROZEN_NINE_EXPOSURE_GROWTH|decoder_seed_bytes=0|prediction_state=COLD"
+          print(seal)
+          Path("FROZEN-FANIN.hbp").write_text(seal+"\n"+"".join(p.read_text() for p in paths))
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: acer-frozen-growth-fanin
+          path: FROZEN-FANIN.hbp
+          retention-days: 7

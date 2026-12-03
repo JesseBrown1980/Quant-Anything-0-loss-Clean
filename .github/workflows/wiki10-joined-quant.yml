@@ -1,0 +1,108 @@
+name: Wiki10 joined Quant8 shadow and Omega gate
+on:
+  pull_request:
+    paths:
+      - 'research/joined-quant/**'
+      - '.github/workflows/wiki10-joined-quant.yml'
+permissions:
+  contents: read
+  actions: read
+jobs:
+  build-gate:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Match original source bytes and native toolchain
+        run: |
+          set -euo pipefail
+          test "$(git hash-object research/joined-quant/path2.rs)" = c62cf03000b6dade20362b1baacea429d281e031
+          test "$(git hash-object research/joined-quant/omega_operator_catalog.rs)" = 1535e158b21b1c2b9ece4dce84e0e9779498ec19
+          test "$(git hash-object rust/src/main.rs)" = c836e8f0fc478d641c9fee00f38b5be6d5ba20c4
+          rustup toolchain install 1.81.0 --profile minimal --component clippy
+          mkdir -p work
+          rustup run 1.81.0 clippy-driver --edition=2021 -O -F unsafe_code -F clippy::float_arithmetic -F clippy::float_cmp -F clippy::cast_precision_loss research/joined-quant/main.rs -o work/joined
+          rustup run 1.81.0 clippy-driver --edition=2021 -O -F unsafe_code -F clippy::float_arithmetic -F clippy::float_cmp -F clippy::cast_precision_loss rust/src/main.rs -o work/asolaria_codex
+      - uses: actions/upload-artifact@v4
+        with:
+          name: joined-native-tools
+          path: |
+            work/joined
+            work/asolaria_codex
+          retention-days: 7
+  joined-leaf:
+    needs: build-gate
+    strategy:
+      fail-fast: false
+      max-parallel: 20
+      matrix:
+        part: ["part-00", "part-01", "part-02", "part-03", "part-04", "part-05", "part-06", "part-07", "part-08", "part-09", "part-10", "part-11", "part-12", "part-13", "part-14", "part-15", "part-16", "part-17", "part-18", "part-19"]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      PART: ${{ matrix.part }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: joined-native-tools
+          path: work
+      - name: Restore frozen key and exact source partition
+        run: |
+          set -euo pipefail
+          chmod +x work/joined work/asolaria_codex
+          xz -dc master-key/masterkey.xz > work/key.raw
+          gh run download 46547067299 -n wiki10-quant-$PART -D input/$PART
+      - name: Joined Quant on all source bytes and verify exact inverse
+        run: python3 research/joined-quant/run_part.py "$PART"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: joined-wiki10-${{ matrix.part }}
+          path: derived/
+          if-no-files-found: error
+          retention-days: 7
+          compression-level: 0
+  fan-in:
+    needs: joined-leaf
+    runs-on: ubuntu-24.04
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: joined-wiki10-*
+          path: results
+      - name: Match all twenty independent restorations to authenticated source manifest
+        run: |
+          gh run download 46547067299 -n wiki10-function-bank -D prior
+          python3 - <<'PY'
+          from pathlib import Path
+          def fields(s):return dict(x.split("=",1) for x in s.strip().split("|")[1:] if "=" in x)
+          before=[fields(l) for l in Path("prior/MANIFEST.hbp").read_text().splitlines() if l.startswith("W10_PART|")]
+          old={f"part-{int(r['part']):02d}":r for r in before}
+          paths=sorted(Path("results").glob("*/RESULT.hbp"))
+          assert len(old)==len(paths)==20
+          rows=[fields(p.read_text()) for p in paths]
+          assert {r["part"] for r in rows}==set(old)
+          for r in rows:
+              assert r["raw_sha256"]==old[r["part"]]["raw_sha256"] and r["raw_bytes"]==old[r["part"]]["raw_bytes"]
+              assert r["reverse"]=="EXACT" and r["observations"]=="8"
+          assert sum(int(r["raw_bytes"]) for r in rows)==10000000000
+          def sumk(k):return sum(int(r[k]) for r in rows)
+          accepted=sum(r["admission"]=="ACCEPT" for r in rows)
+          selected=sum(int(r["candidate_bytes"])+int(r["new_decoder_charge"])+p.stat().st_size if r["admission"]=="ACCEPT" else int(r["baseline_bytes"]) for r,p in zip(rows,paths))
+          receipt=f"JOINED_FANIN|raw_bytes=10000000000|parts=20|reverse=EXACT|source_hashes=MATCH_PRIOR_FULL_WIKI10|baseline_bytes={sumk('baseline_bytes')}|candidate_bytes={sumk('candidate_bytes')}|selected_bytes={selected}|accepted={accepted}|frames={sumk('frames')}|context_selected={sumk('context_selected')}|omega_nonidentity={sumk('omega_nonidentity')}|crt_selected={sumk('crt_selected')}|crt_candidates_verified={sumk('crt_candidates_verified')}|gnn=NOT_RUN|source_downloads=0|scope=integer_quant8_adaptation_not_ieee_parity"
+          print(receipt)
+          Path("JOINED-FANIN.hbp").write_text(receipt+"\n"+"".join(p.read_text() for p in paths))
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: joined-wiki10-fanin
+          path: JOINED-FANIN.hbp
+          retention-days: 7

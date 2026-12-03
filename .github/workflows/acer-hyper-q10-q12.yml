@@ -1,0 +1,52 @@
+name: Recover HyperBEHCS Q10 Q11 Q12 integer quant functions
+on:
+  pull_request:
+    paths:
+      - 'research/acer-contract/hyper_q10_q12*'
+      - '.github/workflows/acer-hyper-q10-q12.yml'
+permissions:
+  contents: read
+  actions: read
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          repository: JesseBrown1980/Asolaria-ASI-On-Metal-Fabric-and-matrix
+          ref: a1a707835c087c2215c50a805bdad0c0f5e06a2a
+          path: original
+          persist-credentials: false
+          sparse-checkout: tools/falcon/omni-acer/lib/hyperbehcs-core.cjs
+          sparse-checkout-cone-mode: false
+      - name: Authenticate original HyperBEHCS source and glyph bank
+        run: |
+          set -euo pipefail
+          test "$(git hash-object original/tools/falcon/omni-acer/lib/hyperbehcs-core.cjs)" = a81796acaed1f9ad46c8cf8be23dd92430398bd4
+          gh run download 46926623265 -n acer-ix-native-bank -D work
+          sha256sum -c work/GLYPH-BANK.sha256
+      - name: Compile bounded integer projections
+        run: |
+          set -euo pipefail
+          rustup toolchain install 1.81.0 --profile minimal --component clippy
+          rustup run 1.81.0 clippy-driver --edition=2021 -O -F unsafe_code -F clippy::float_arithmetic -F clippy::float_cmp -F clippy::cast_precision_loss research/acer-contract/hyper_q10_q12.rs -o hyper-q10-q12
+      - name: Verify independent angle boundaries and radial rounding
+        run: |
+          set -euo pipefail
+          python3 research/acer-contract/hyper_q10_q12_verify.py | tee work/HYPER-Q10-Q12.hbp
+          sha256sum work/HYPER-Q10-Q12.json > work/HYPER-Q10-Q12.sha256
+      - uses: actions/upload-artifact@v4
+        with:
+          name: acer-hyperbehcs-q10-q12
+          path: |
+            work/HYPER-Q10-Q12.json
+            work/HYPER-Q10-Q12.hbp
+            work/HYPER-Q10-Q12.sha256
+          retention-days: 7

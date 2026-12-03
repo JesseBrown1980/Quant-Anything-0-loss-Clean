@@ -1,0 +1,66 @@
+name: Acer compact White Room complete HBP evidence
+on:
+  pull_request:
+    paths:
+      - 'research/acer-contract/white_room_compact.py'
+      - '.github/workflows/acer-white-room-compact.yml'
+permissions:
+  contents: read
+  actions: read
+jobs:
+  pack:
+    runs-on: ubuntu-24.04
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Authenticate complete original learning evidence
+        run: |
+          set -euo pipefail
+          gh run download 46926623265 -n acer-ix-native-bank -D work
+          sha256sum -c work/GLYPH-BANK.sha256
+          gh run download 47104829560 -n acer-white-room-new-batches -D work
+          sha256sum -c work/STREAM.sha256
+          python3 research/acer-contract/white_room_compact.py pack
+      - uses: actions/upload-artifact@v4
+        with:
+          name: compact-white-room-package
+          path: |
+            WR-COMPACT.bin
+            WR-COMPACT-PACK.json
+          retention-days: 7
+  independent-replay:
+    needs: pack
+    runs-on: ubuntu-24.04
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            research/acer-contract/white_room_compact.py
+            research/acer-contract/white_room_ledger.rs
+          sparse-checkout-cone-mode: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: compact-white-room-package
+      - name: Reconstruct all original ledgers and validate with original HBP source
+        run: |
+          set -euo pipefail
+          python3 research/acer-contract/white_room_compact.py replay
+          mkdir -p original
+          gh api repos/JesseBrown1980/asolaria-hbi-hbp/git/blobs/907bec401f17875a3352f6ce5368ce3389590729 --jq .content | base64 -d > original/hbp.rs
+          test "$(git hash-object original/hbp.rs)" = 907bec401f17875a3352f6ce5368ce3389590729
+          rustup toolchain install 1.81.0 --profile minimal --component clippy
+          rustup run 1.81.0 clippy-driver --edition=2021 -O -F unsafe_code -F clippy::float_arithmetic -F clippy::float_cmp -F clippy::cast_precision_loss --crate-type rlib --crate-name hbp original/hbp.rs -o original/libhbp.rlib
+          rustup run 1.81.0 clippy-driver --edition=2021 -O -F unsafe_code -F clippy::float_arithmetic -F clippy::float_cmp -F clippy::cast_precision_loss --extern hbp=original/libhbp.rlib research/acer-contract/white_room_ledger.rs -o white-room-ledger
+          for f in reconstructed/*.hbp; do ./white-room-ledger < "$f"; done
+      - uses: actions/upload-artifact@v4
+        with:
+          name: compact-white-room-acceptance
+          path: WR-COMPACT-ACCEPT.json
+          retention-days: 7

@@ -1,0 +1,66 @@
+name: Acer glyph feature and calibration test
+on:
+  pull_request:
+    paths:
+      - 'research/acer-contract/feature_rank.rs'
+      - '.github/workflows/acer-glyph-feature.yml'
+permissions:
+  contents: read
+  actions: read
+jobs:
+  compare:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Acquire verified model bank and original twenty glyph-count partitions
+        run: |
+          set -euo pipefail
+          mkdir -p work results evidence
+          gh run download 46673900844 -n acer-glyph-native-bank -D work
+          gh run download 46673900844 -p 'acer-glyph-count-*' -D results
+          test "$(find results -name COUNTS.bin | wc -l)" -eq 20
+      - name: Native integer feature binding
+        run: |
+          set -euo pipefail
+          rustup toolchain install 1.81.0 --profile minimal --component clippy
+          cp research/gnn-residual/gnn_fixed.rs work/
+          sed 's/^fn main()/fn prior_main()/' research/acer-contract/glyph_rank.rs > work/feature.rs
+          cat research/acer-contract/feature_rank.rs >> work/feature.rs
+          rustup run 1.81.0 clippy-driver --edition=2021 -O -F unsafe_code -F clippy::float_arithmetic -F clippy::float_cmp -F clippy::cast_precision_loss work/feature.rs -o work/feature-rank
+      - name: Separate six GB feature discovery, two GB calibration and two GB held-out test
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          from array import array
+          from pathlib import Path
+          import hashlib
+          n=256*256+1024*1024
+          names=["train","validation","heldout"]
+          sums=[array("Q",[0])*n for _ in names]
+          for i in range(20):
+              p=Path("results")/f"acer-glyph-count-part-{i:02d}"
+              q=array("Q");q.frombytes((p/"COUNTS.bin").read_bytes())
+              assert len(q)==n and sum(q[:256*256])==499999999 and sum(q[256*256:])==399999999
+              assert f"part=part-{i:02d}|" in (p/"RESULT.hbp").read_text()
+              a=sums[0 if i<12 else (1 if i<16 else 2)]
+              for j,v in enumerate(q):a[j]+=v
+          for name,a in zip(names,sums):
+              p=Path("work")/(name+".bin");p.write_bytes(a.tobytes())
+              print(f"GLYPH_FEATURE_SPLIT|name={name}|edges={sum(a)}|sha256={hashlib.sha256(p.read_bytes()).hexdigest()}")
+          PY
+          work/feature-rank | tee evidence/FEATURE-RANK.hbp
+          test "$(grep -c '^GLYPH_FEATURE_RANK|' evidence/FEATURE-RANK.hbp)" -eq 96
+          cp work/BANK.hbp evidence/
+          echo 'GLYPH_FEATURE_GATE|source_bytes=10000000000|train_bytes=6000000000|validation_bytes=2000000000|heldout_bytes=2000000000|checkpoints=9|unique_weights=7|features=SHA6,GLYPH_STATS,PERMUTED_STATS|new_training=0|compression=NOT_MEASURED|source_downloads=0|arithmetic=Q16_ADAPTATION' | tee -a evidence/FEATURE-RANK.hbp
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: acer-glyph-feature-results
+          path: evidence/
+          retention-days: 7
