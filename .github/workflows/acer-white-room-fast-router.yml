@@ -1,0 +1,80 @@
+name: Acer single-tokenization specialist router
+on:
+  pull_request:
+    paths:
+      - 'research/acer-contract/white_room_fast_router.py'
+      - 'research/acer-contract/ix_route_proxy.rs'
+      - '.github/workflows/acer-white-room-fast-router.yml'
+permissions:
+  contents: read
+  actions: read
+jobs:
+  experiment:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Authenticate frozen vocabulary and inherited operational state
+        run: |
+          set -euo pipefail
+          gh run download 46926623265 -n acer-ix-native-bank -D work
+          sha256sum -c work/GLYPH-BANK.sha256
+          chmod +x work/ix work/asolaria_codex
+          gh run download 47137648102 -n acer-resumable-learning-state -D work
+          sha256sum -c work/RESUME.sha256
+          gh run download 47154076926 -n acer-domain-function-expansion -D work
+          sha256sum -c work/DOMAIN-EXPANSION.sha256
+          gh run download 47180644244 -n acer-specialist-routing -D work
+          sha256sum -c work/SPECIALIST-ROUTING.sha256
+          gh run download 47181508641 -n acer-hierarchical-composition -D work
+          sha256sum -c work/HIERARCHICAL-COMPOSITION.sha256
+          xz -dc master-key/masterkey.xz > work/key.raw
+          for p in 12 13 17; do
+            gh run download 46547067299 -n wiki10-quant-part-$p -D input-$p
+            PART="$p" python3 - <<'PY'
+          import os
+          from pathlib import Path
+          code=Path("research/acer-contract/ix_train.py").read_text()
+          prefix=code.split("\naudit_registry()\n",1)
+          assert len(prefix)==2
+          exec(prefix[0])
+          p=os.environ["PART"]
+          sample(p,6000000,work/f"stream-{p}.bin")
+          PY
+            rm -rf "input-$p"
+          done
+          rm work/key.raw
+      - name: Build original tokenizer discovery extension in Rust 1.81
+        run: |
+          set -euo pipefail
+          test "$(git hash-object research/acer-contract/context_mixer.rs)" = 85ef4d15f084896661076044dbc625decc952d4d
+          test "$(git hash-object research/acer-contract/learned_glyph_sync.rs)" = 7dc2ed9da11bf9eedafdb233e77b387323fa8d05
+          test "$(git hash-object research/acer-contract/ix_chain.rs)" = fce9b6223d7828f531e365a83e07dddf9e04e720
+          test "$(git hash-object rust/src/main.rs)" = c836e8f0fc478d641c9fee00f38b5be6d5ba20c4
+          test "$(git hash-object research/joined-quant/path2.rs)" = c62cf03000b6dade20362b1baacea429d281e031
+          rustup toolchain install 1.81.0 --profile minimal --component clippy
+          cp rust/src/main.rs work/room_core.rs
+          cat research/acer-contract/sync_range.rs >> work/room_core.rs
+          cp research/joined-quant/path2.rs work/
+          sed 's/^fn main()/fn previous_sync_main()/' research/acer-contract/sync_online.rs > work/ix.rs
+          python3 research/acer-contract/ix_build.py
+          python3 research/acer-contract/white_room_fast_router.py build
+          rustup run 1.81.0 clippy-driver --edition=2021 -O -F unsafe_code -F clippy::float_arithmetic -F clippy::float_cmp -F clippy::cast_precision_loss work/ix-route.rs -o work/ix-route
+      - name: Compare integer proxies against original codec references
+        run: |
+          set -euo pipefail
+          python3 research/acer-contract/white_room_fast_router.py test | tee work/FAST-ROUTER.hbp
+          sha256sum work/FAST-ROUTER.json work/FAST-ROUTER.hbp > work/FAST-ROUTER.sha256
+      - uses: actions/upload-artifact@v4
+        with:
+          name: acer-fast-router
+          path: |
+            work/FAST-ROUTER.json
+            work/FAST-ROUTER.hbp
+            work/FAST-ROUTER.sha256
+          retention-days: 7
