@@ -72,6 +72,7 @@ def measure(header,pairs,raw):
 def main():
     blob=(W/"IX.bin").read_bytes();assert sha(blob)==POOL_SHA
     pool=list(struct.iter_unpack("<HH",blob[44:2092]));assert len(pool)==512 and len(set(pool))==512
+    poolset=set(pool)
     glyph=(W/"FROZEN-MERGES.bin").read_bytes();assert hashlib.sha256(glyph).digest()==blob[8:40]
     exp=[bytes([i]) for i in range(256)]
     for a,b in struct.iter_unpack("<HH",glyph[8:]):exp.append(exp[a]+exp[b])
@@ -91,14 +92,14 @@ def main():
             base,_=measure(blob[:40],inherited,raw);exact+=1
             row={"batch":label,"source_sha256":sha(raw),"proposal_source":prev_label,
                  "proposal_source_sha256":sha(prev),"proposal_receipt_sha256":receipt,
-                 "observed_pairs":len(counts),"new_observed_pairs":sum(p not in set(pool) for p in counts)}
+                 "observed_pairs":len(counts),"new_observed_pairs":sum(p not in poolset for p in counts)}
             for policy,s in states.items():
                 accepted=s["accepted"];seen=s["tried"]
                 expansions=set(exp)|{exp[a]+exp[b] for a,b in accepted}
                 def eligible(p):
                     return p not in seen and p not in accepted and exp[p[0]]+exp[p[1]] not in expansions and len(exp[p[0]])+len(exp[p[1]])<=160
                 legacy=sorted((p for p in pool if eligible(p)),key=lambda p:(-counts.get(p,0),p))
-                novel=[p for p,n in counts.items() if p not in set(pool) and n>=8 and eligible(p)]
+                novel=[p for p,n in counts.items() if p not in poolset and n>=8 and eligible(p)]
                 # If novel supply is insufficient, report exact budget shortfall.
                 wanted=legacy[:4] if policy=="legacy_only" else novel[:4] if policy=="novel_only" else legacy[:2]+novel[:2]
                 assert len(set(wanted))==len(wanted)
@@ -112,7 +113,7 @@ def main():
                 assert accepted[:len(inherited)]==inherited
                 row[policy]={"prior_gain_vs_inherited":base-before,"post_gain_vs_inherited":base-(win[0] if win else before),
                     "trial_receipts":trials,"winner":win[1] if win else None,"trial_budget_used":len(wanted),
-                    "new_admitted":sum(p not in pool for p in accepted)}
+                    "new_admitted":sum(p not in poolset for p in accepted)}
             records.append(row);prev_label,prev=label,raw
         label,hold=batches[3];base,_=measure(blob[:40],inherited,hold);exact+=1
         final={}
@@ -123,7 +124,7 @@ def main():
             p=W/f"DOMAIN-{domain}-{policy}.bin";p.write_bytes(b)
             cost,h=measure(blob[:40],accepted,hold);exact+=1
             final[policy]={"heldout_gain_vs_inherited":base-cost,"archive_sha256":h,"bank_sha256":sha(b),
-              "bank_bytes":len(b),"pairs":accepted,"new_admitted":sum(p not in pool for p in accepted)}
+              "bank_bytes":len(b),"pairs":accepted,"new_admitted":sum(p not in poolset for p in accepted)}
         report[domain]={"learning":records,"final":final,"holdout_source_sha256":sha(hold),
           "calibration_source_sha256":sha(batches[0][1])}
     assert statefile.read_bytes()==snapshot and catalog(blob[:40],inherited)==initial
