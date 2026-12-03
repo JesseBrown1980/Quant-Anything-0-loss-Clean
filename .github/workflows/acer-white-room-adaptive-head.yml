@@ -1,0 +1,69 @@
+name: Acer adaptive integer neural-family head
+on:
+  pull_request:
+    paths:
+      - 'research/acer-contract/white_room_adaptive_head.py'
+      - '.github/workflows/acer-white-room-adaptive-head.yml'
+permissions:
+  contents: read
+  actions: read
+jobs:
+  experiment:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Authenticate frozen vocabulary and previously accepted predictive states
+        run: |
+          set -euo pipefail
+          gh run download 46926623265 -n acer-ix-native-bank -D work
+          sha256sum -c work/GLYPH-BANK.sha256
+          chmod +x work/ix work/asolaria_codex
+          gh run download 47137648102 -n acer-resumable-learning-state -D work
+          sha256sum -c work/RESUME.sha256
+          gh run download 47001690946 -n acer-all-neural-inference -D work
+          sha256sum -c work/L012.sha256
+          xz -dc master-key/masterkey.xz > work/key.raw
+          for p in 12 13; do
+            gh run download 46547067299 -n wiki10-quant-part-$p -D input-$p
+            PART="$p" python3 - <<'PY'
+          import os
+          from pathlib import Path
+          code=Path("research/acer-contract/ix_train.py").read_text()
+          prefix=code.split("\naudit_registry()\n",1)
+          assert len(prefix)==2
+          exec(prefix[0])
+          p=os.environ["PART"]
+          sample(p,2000000,work/f"stream-{p}.bin")
+          PY
+            rm -rf "input-$p"
+          done
+          rm work/key.raw
+      - name: Build source-derived G3 integer projection
+        run: |
+          set -euo pipefail
+          rustup toolchain install 1.81.0 --profile minimal --component clippy
+          rustup run 1.81.0 clippy-driver --edition=2021 -O -F unsafe_code -F clippy::float_arithmetic -F clippy::float_cmp -F clippy::cast_precision_loss research/acer-contract/g3_jl_grid.rs -o g3-grid
+          test "$(git hash-object research/gnn-residual/gnn_fixed.rs)" = b120b81c47d2b38dc272ff5ec60fd461d8e948f7
+          mkdir -p work/neural-src
+          cp research/gnn-residual/gnn_fixed.rs research/acer-contract/l4_ix_rank.rs work/neural-src/
+          rustup run 1.81.0 clippy-driver --edition=2021 -O -F unsafe_code -F clippy::float_arithmetic -F clippy::float_cmp -F clippy::cast_precision_loss work/neural-src/l4_ix_rank.rs -o l4-ix-rank
+      - name: Train on measured outcomes and verify frozen-head transfer
+        run: |
+          set -euo pipefail
+          python3 research/acer-contract/white_room_adaptive_head.py | tee work/ADAPTIVE-HEAD.hbp
+          sha256sum work/ADAPTIVE-HEAD.bin work/ADAPTIVE-HEAD.json work/ADAPTIVE-HEAD.hbp > work/ADAPTIVE-HEAD.sha256
+      - uses: actions/upload-artifact@v4
+        with:
+          name: acer-adaptive-neural-head
+          path: |
+            work/ADAPTIVE-HEAD.bin
+            work/ADAPTIVE-HEAD.json
+            work/ADAPTIVE-HEAD.hbp
+            work/ADAPTIVE-HEAD.sha256
+          retention-days: 7
