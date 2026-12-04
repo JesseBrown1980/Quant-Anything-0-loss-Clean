@@ -1,0 +1,122 @@
+name: P-NP combined predictive Brown Ledger Crown Funnel
+on:
+  pull_request:
+    paths:
+      - 'contest/combined-run.sh'
+      - 'contest/pnp-wiki-predictive-test.rs'
+      - '.github/workflows/combined-funnel.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  compare:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    strategy:
+      fail-fast: false
+      matrix:
+        bytes: [1000000, 10000000]
+    env:
+      SIZE: ${{ matrix.bytes }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          repository: JesseBrown1980/P-NP
+          ref: 8ff8dfe5d80f8b6ae023c8f21116a9e80743ea33
+          path: upstream-pnp
+          persist-credentials: false
+          sparse-checkout: |
+            native
+            policy
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          repository: JesseBrown1980/Quant-anything-0-loss
+          ref: e979ebe114f32c5b6ab9c2325e252c4b8ce28ddd
+          path: upstream-crown
+          persist-credentials: false
+          sparse-checkout: crown-codec/rust/variants/vc65.rs
+          sparse-checkout-cone-mode: false
+      - name: Pin originals, build and authenticate historical input
+        run: |
+          set -euo pipefail
+          mkdir -p work evidence
+          rustup toolchain install 1.81.0 --profile minimal
+          test "$(git -C upstream-pnp rev-parse HEAD)" = 8ff8dfe5d80f8b6ae023c8f21116a9e80743ea33
+          test "$(git hash-object upstream-pnp/native/src/brown_ledger.rs)" = 7636a50f3602d6707d9d2b46c69ff5d34130bb61
+          test "$(git hash-object upstream-crown/crown-codec/rust/variants/vc65.rs)" = 308f0aa08d248add9bd8211159fb60c5295c0283
+          test "$(git hash-object rust/src/main.rs)" = c836e8f0fc478d641c9fee00f38b5be6d5ba20c4
+          test "$(git hash-object upstream-pnp/native/src/tls_entropy_omnibit.rs)" = e87b0b61c08637bba10c1db3b46f860c4d3ea0b8
+          test "$(git hash-object upstream-pnp/native/src/tls_stochastic.rs)" = 9116c513e669cb7c50278df096d68aac38b866a7
+          test "$(git hash-object upstream-pnp/native/src/omega_operator_catalog.rs)" = 1535e158b21b1c2b9ece4dce84e0e9779498ec19
+          sha256sum upstream-pnp/native/src/brown_ledger.rs upstream-pnp/native/src/{tls_entropy_omnibit,tls_stochastic,omega_operator_catalog}.rs upstream-crown/crown-codec/rust/variants/vc65.rs rust/src/main.rs contest/* > evidence/SOURCE.sha256
+          git rev-parse HEAD > evidence/HEAD
+          cp upstream-pnp/native/src/brown_ledger.rs work/original.rs
+          printf '\n' >> upstream-pnp/native/src/brown_ledger.rs
+          cat contest/brown-wiki-test.rs >> upstream-pnp/native/src/brown_ledger.rs
+          head -c "$(wc -c < work/original.rs)" upstream-pnp/native/src/brown_ledger.rs | cmp work/original.rs -
+          cp upstream-pnp/native/src/tls_entropy_omnibit.rs work/original-predictive.rs
+          printf '\n' >> upstream-pnp/native/src/tls_entropy_omnibit.rs
+          cat contest/pnp-wiki-predictive-test.rs >> upstream-pnp/native/src/tls_entropy_omnibit.rs
+          head -c "$(wc -c < work/original-predictive.rs)" upstream-pnp/native/src/tls_entropy_omnibit.rs | cmp work/original-predictive.rs -
+          cargo +1.81.0 test --release --locked --offline --manifest-path upstream-pnp/native/Cargo.toml --lib --no-run
+          rustc +1.81.0 --edition=2021 -O rust/src/main.rs -o work/quant
+          rustc +1.81.0 --edition=2021 -O contest/fnl-stream.rs -o work/fnl-stream
+          CROWN_SOURCE="$PWD/upstream-crown/crown-codec/rust/variants/vc65.rs" rustc +1.81.0 --edition=2021 -O contest/crown_original_wrapper.rs -o work/crown
+          grep '  master-key/masterkey.xz$' SHA256SUMS | sha256sum -c -
+          grep '  example/enwik10-first-rooms/' SHA256SUMS | sha256sum -c -
+          xz -dc master-key/masterkey.xz > work/key.raw
+          work/quant unpack work/key.raw 2 example/enwik10-first-rooms/enwik10-first-14000.rooms work/full-prefix
+          echo '65775c95ba220e9cc45bf6f2e80ce2ab738a78e1bb89ed9dbfa29f8a5980835b  work/full-prefix' | sha256sum -c -
+          head -c "$SIZE" work/full-prefix > work/input
+          rm work/full-prefix work/key.raw
+          test "$(wc -c < work/input)" -eq "$SIZE"
+          sha256sum work/input | cut -d' ' -f1 > evidence/INPUT.sha256
+      - name: Run ten reversible combined and control arms
+        run: |
+          set -euo pipefail
+          bash contest/combined-run.sh | tee evidence/LOG.hbp
+          grep '^COMBINED_RESULT|' evidence/LOG.hbp > evidence/RESULT.hbp
+          grep '^COMBINED_WINNER|' evidence/LOG.hbp >> evidence/RESULT.hbp
+          (cd evidence && sha256sum HEAD SOURCE.sha256 INPUT.sha256 *.hbp *.time > SHA256SUMS)
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: combined-wiki-${{ matrix.bytes }}
+          path: evidence/
+          if-no-files-found: error
+  fan-in:
+    needs: compare
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: combined-wiki-*
+          path: results
+      - name: Recheck exact result roster and minimum actual archive size
+        run: |
+          set -euo pipefail
+          mkdir -p sealed
+          for n in 1000000 10000000; do
+            d="results/combined-wiki-$n"
+            (cd "$d" && sha256sum -c SHA256SUMS)
+            sha=$(cat "$d/INPUT.sha256")
+            grep 'COMBINED_NEGATIVE_PASS|roundtrips=6|mutations=30' "$d/NEGATIVES.hbp"
+            for arm in raw-xz raw-crown brown-crown residual-crown omega-residual-crown residual-brown-crown omega-residual-brown-crown omega-range-crown residual-brown-xz omega-residual-brown-xz; do
+              grep -E "^COMBINED_RESULT\|source_bytes=$n\|source_sha256=$sha\|arm=$arm\|archive_bytes=[0-9]+\|bpc_exact=[0-9]+/$n\|archive_sha256=[a-f0-9]{64}\|restore=EXACT$" "$d/RESULT.hbp" >> sealed/RESULTS.hbp
+            done
+            min=$(grep '^COMBINED_RESULT|' "$d/RESULT.hbp" | cut -d'|' -f5 | cut -d= -f2 | sort -n | head -1)
+            grep -E "^COMBINED_WINNER\|source_bytes=$n\|arm=[a-z-]+\|archive_bytes=$min\|scope=WHOLE_FILE$" "$d/RESULT.hbp" >> sealed/WINNERS.hbp
+            cat "$d/HEAD" >> sealed/HEADS
+          done
+          test "$(wc -l < sealed/RESULTS.hbp)" -eq 20
+          test "$(sort -u sealed/HEADS | wc -l)" -eq 1
+          cat sealed/RESULTS.hbp sealed/WINNERS.hbp
+          echo 'COMBINED_FUNNEL_FAN_IN_PASS|sources=2|arms=10|scope=ORIGINAL_PREDICTOR_OMEGA_BROWN_CROWN_WITH_PAID_NEW_COMPOSITION'
+          (cd sealed && sha256sum *.hbp HEADS > SHA256SUMS)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: combined-funnel-sealed
+          path: sealed/
