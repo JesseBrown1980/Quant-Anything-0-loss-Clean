@@ -1,0 +1,146 @@
+name: Acer third-level vocabulary composition
+on:
+  pull_request:
+    paths:
+      - 'research/acer-contract/third_level_composition.py'
+      - '.github/workflows/acer-third-level-composition.yml'
+permissions:
+  contents: read
+  actions: read
+jobs:
+  prepare:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Authenticate frozen vocabulary and inherited operational state
+        run: |
+          set -euo pipefail
+          gh run download 46926623265 -n acer-ix-native-bank -D work
+          sha256sum -c work/GLYPH-BANK.sha256
+          chmod +x work/ix work/asolaria_codex
+          xz -dc master-key/masterkey.xz > work/key.raw
+          for p in 12 13 17; do
+            gh run download 46547067299 -n wiki10-quant-part-$p -D input-$p
+            PART="$p" python3 - <<'PY'
+          import os
+          from pathlib import Path
+          code=Path("research/acer-contract/ix_train.py").read_text()
+          prefix=code.split("\naudit_registry()\n",1)
+          assert len(prefix)==2
+          exec(prefix[0])
+          p=os.environ["PART"]
+          sample(p,21000000,work/f"stream-{p}.bin")
+          PY
+            rm -rf "input-$p"
+          done
+          rm work/key.raw
+      - name: Freeze distinct new ranking inputs
+        run: |
+          set -euo pipefail
+          python3 research/acer-contract/third_level_composition.py prepare
+      - uses: actions/upload-artifact@v4
+        with:
+          name: third-level-inputs
+          path: new-input/
+          retention-days: 14
+  evaluate:
+    needs: prepare
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        replica: [a, b]
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            research/acer-contract/third_level_composition.py
+            research/acer-contract/generational_learning.py
+            research/acer-contract/transfer_learning.py
+            research/acer-contract/ix_build.py
+            research/acer-contract/ix_chain.rs
+            research/acer-contract/ix_discover_pairs.rs
+            research/acer-contract/context_mixer.rs
+            research/acer-contract/learned_glyph_sync.rs
+            research/acer-contract/sync_range.rs
+            research/acer-contract/sync_online.rs
+            rust/src/main.rs
+            research/joined-quant/path2.rs
+          sparse-checkout-cone-mode: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: third-level-inputs
+          path: new-input
+      - name: Resume verified Quant8 states and compile third-level native engine
+        run: |
+          set -euo pipefail
+          gh run download 47332925421 -n generation-3-capsule -D previous
+          gh run download 47424709955 -n reverse-gain-composition-a -D ranked
+          sed 's#  result/#  ranked/#' ranked/RANKING.sha256 | sha256sum -c -
+          test ! -e work
+          mkdir work
+          test "$(git hash-object research/acer-contract/context_mixer.rs)" = 85ef4d15f084896661076044dbc625decc952d4d
+          test "$(git hash-object research/acer-contract/learned_glyph_sync.rs)" = 7dc2ed9da11bf9eedafdb233e77b387323fa8d05
+          test "$(git hash-object research/acer-contract/ix_chain.rs)" = fce9b6223d7828f531e365a83e07dddf9e04e720
+          test "$(git hash-object rust/src/main.rs)" = c836e8f0fc478d641c9fee00f38b5be6d5ba20c4
+          test "$(git hash-object research/joined-quant/path2.rs)" = c62cf03000b6dade20362b1baacea429d281e031
+          rustup toolchain install 1.81.0 --profile minimal --component clippy
+          cp rust/src/main.rs work/room_core.rs
+          cat research/acer-contract/sync_range.rs >> work/room_core.rs
+          cp research/joined-quant/path2.rs work/
+          sed 's/^fn main()/fn previous_sync_main()/' research/acer-contract/sync_online.rs > work/ix.rs
+          python3 research/acer-contract/ix_build.py
+          python3 research/acer-contract/third_level_composition.py build
+          rustup run 1.81.0 clippy-driver --edition=2021 -O -C strip=symbols -F unsafe_code -F clippy::float_arithmetic -F clippy::float_cmp -F clippy::cast_precision_loss work/ix-third.rs -o work/ix-third
+          python3 research/acer-contract/third_level_composition.py run | tee RANKING.hbp
+          sha256sum result/*.bank result/THIRD.json > result/RANKING.sha256
+      - uses: actions/upload-artifact@v4
+        with:
+          name: third-level-${{ matrix.replica }}
+          path: result/
+          retention-days: 14
+  compare:
+    needs: evaluate
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: third-level-a
+          path: a
+      - uses: actions/download-artifact@v4
+        with:
+          name: third-level-b
+          path: b
+      - name: Compare independent receipts and frozen final states
+        run: |
+          set -euo pipefail
+          for dir in a b; do sed "s#  result/#  $dir/#" "$dir/RANKING.sha256" | sha256sum -c -; done
+          diff -r a b
+          python3 - <<'PY'
+          import json
+          from pathlib import Path
+          r=json.loads(Path("a/THIRD.json").read_text())
+          r.update(status="PASS",independent_receipt_match=True,exact_final_bank_matches=9,
+                   total_exact_codec_replays=2*r["exact_codec_replays"])
+          Path("RANKING-ACCEPT.json").write_text(json.dumps(r,sort_keys=True)+"\n")
+          print("THIRD_ACCEPT|"+json.dumps(r,sort_keys=True))
+          PY
+          sha256sum RANKING-ACCEPT.json > RANKING-ACCEPT.sha256
+      - uses: actions/upload-artifact@v4
+        with:
+          name: third-level-acceptance
+          path: |
+            RANKING-ACCEPT.json
+            RANKING-ACCEPT.sha256
+          retention-days: 14
