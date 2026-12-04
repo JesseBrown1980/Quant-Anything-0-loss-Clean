@@ -52,7 +52,7 @@ def neural_order(eligible,exp):
         lookup={};order=sorted(v,reverse=True)
         for j,x in enumerate(order):lookup.setdefault(x,j)
         groups.setdefault(family,[]).append([lookup[x] for x in v])
-    require(bool(groups))
+    # Constant-only score vectors fall back to frequency; no fabricated signal.
     # Integer family-normalized rank sum; frequency is deterministic tiebreak.
     score=[sum(1024*sum(v[j] for v in g)//len(g) for g in groups.values()) for j in range(len(pairs))]
     order=sorted(range(len(pairs)),key=lambda j:(score[j],-eligible[j][1],pairs[j]))
