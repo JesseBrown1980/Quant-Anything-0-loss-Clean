@@ -50,9 +50,12 @@ jobs:
       - name: Verify published corpus lengths and digests; seal predetermined slices
         run: |
           set -euo pipefail
-          curl --fail --location --retry 3 --max-time 600 --max-filesize 100000000 https://www.mattmahoney.net/dc/silesia.zip -o silesia.zip
+          mkdir corpus
+          for name in dickens mozilla mr nci ooffice osdb reymont samba sao webster x-ray xml; do
+            curl --fail --location --retry 3 --max-time 600 --max-filesize 60000000 "https://raw.githubusercontent.com/MiloszKrajewski/SilesiaCorpus/master/$name.zip" -o "corpus/$name.zip"
+          done
           python3 research/acer-contract/silesia_frozen_transfer.py samples
-          rm silesia.zip
+          rm -rf corpus
       - uses: actions/upload-artifact@v4
         with:
           name: silesia-independent-samples
