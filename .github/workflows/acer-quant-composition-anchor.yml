@@ -1,0 +1,147 @@
+name: Acer original Quant8 and neural composition anchors
+on:
+  pull_request:
+    paths:
+      - 'research/acer-contract/quant_composition_anchor.py'
+      - '.github/workflows/acer-quant-composition-anchor.yml'
+permissions:
+  contents: read
+  actions: read
+jobs:
+  prepare:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Authenticate frozen vocabulary and inherited operational state
+        run: |
+          set -euo pipefail
+          gh run download 46926623265 -n acer-ix-native-bank -D work
+          sha256sum -c work/GLYPH-BANK.sha256
+          chmod +x work/ix work/asolaria_codex
+          xz -dc master-key/masterkey.xz > work/key.raw
+          for p in 12 13 17; do
+            gh run download 46547067299 -n wiki10-quant-part-$p -D input-$p
+            PART="$p" python3 - <<'PY'
+          import os
+          from pathlib import Path
+          code=Path("research/acer-contract/ix_train.py").read_text()
+          prefix=code.split("\naudit_registry()\n",1)
+          assert len(prefix)==2
+          exec(prefix[0])
+          p=os.environ["PART"]
+          sample(p,18000000,work/f"stream-{p}.bin")
+          PY
+            rm -rf "input-$p"
+          done
+          rm work/key.raw
+      - name: Freeze distinct new ranking inputs
+        run: |
+          set -euo pipefail
+          python3 research/acer-contract/quant_composition_anchor.py prepare
+      - uses: actions/upload-artifact@v4
+        with:
+          name: quant-composition-inputs
+          path: new-input/
+          retention-days: 14
+  evaluate:
+    needs: prepare
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        replica: [a, b]
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            research/acer-contract/quant_composition_anchor.py
+            research/acer-contract/generational_learning.py
+            research/acer-contract/transfer_learning.py
+            research/acer-contract/l012_verify.py
+            research/acer-contract/l012_rank.rs
+            research/acer-contract/l4_ix_rank.rs
+            research/gnn-residual/gnn_fixed.rs
+            research/joined-quant/main.rs
+            research/joined-quant/path2.rs
+            research/joined-quant/omega_operator_catalog.rs
+            research/acer-contract/quant8_ix_rank.rs
+          sparse-checkout-cone-mode: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: quant-composition-inputs
+          path: new-input
+      - name: Authenticate original frozen neural banks and resume verified frequency states
+        run: |
+          set -euo pipefail
+          gh run download 47332925421 -n generation-3-capsule -D previous
+          gh run download 47344525566 -n neural-composition-a -D ranked
+          sed 's#  result/#  ranked/#' ranked/RANKING.sha256 | sha256sum -c -
+          gh run download 47001690946 -n acer-all-neural-inference -D models
+          sed 's#  work/#  models/#' models/L012.sha256 | sha256sum -c -
+          test "$(git hash-object research/gnn-residual/gnn_fixed.rs)" = b120b81c47d2b38dc272ff5ec60fd461d8e948f7
+          rustup toolchain install 1.81.0 --profile minimal --component clippy
+          rustup run 1.81.0 clippy-driver --edition=2021 -O -F unsafe_code -F clippy::float_arithmetic -F clippy::float_cmp -F clippy::cast_precision_loss research/acer-contract/l012_rank.rs -o l012-rank
+          mkdir -p neural-src
+          cp research/gnn-residual/gnn_fixed.rs research/acer-contract/l4_ix_rank.rs neural-src/
+          rustup run 1.81.0 clippy-driver --edition=2021 -O -F unsafe_code -F clippy::float_arithmetic -F clippy::float_cmp -F clippy::cast_precision_loss neural-src/l4_ix_rank.rs -o l4-ix-rank
+          test "$(git hash-object research/joined-quant/main.rs)" = 127df32db37bacc5ef9610bf8fd226014927c50d
+          test "$(git hash-object research/joined-quant/path2.rs)" = c62cf03000b6dade20362b1baacea429d281e031
+          test "$(git hash-object research/joined-quant/omega_operator_catalog.rs)" = 1535e158b21b1c2b9ece4dce84e0e9779498ec19
+          mkdir -p quant-src
+          cp research/joined-quant/{path2.rs,omega_operator_catalog.rs} quant-src/
+          sed 's/^fn main()/fn joined_main()/' research/joined-quant/main.rs > quant-src/quant8.rs
+          cat research/acer-contract/quant8_ix_rank.rs >> quant-src/quant8.rs
+          rustup run 1.81.0 clippy-driver --edition=2021 -O -F unsafe_code -F clippy::float_arithmetic -F clippy::float_cmp -F clippy::cast_precision_loss quant-src/quant8.rs -o quant8-ix-rank
+          test ! -e work
+          python3 research/acer-contract/quant_composition_anchor.py run | tee RANKING.hbp
+          sha256sum result/*.state result/RANKING.json > result/RANKING.sha256
+      - uses: actions/upload-artifact@v4
+        with:
+          name: quant-composition-${{ matrix.replica }}
+          path: result/
+          retention-days: 14
+  compare:
+    needs: evaluate
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: quant-composition-a
+          path: a
+      - uses: actions/download-artifact@v4
+        with:
+          name: quant-composition-b
+          path: b
+      - name: Compare independent receipts and frozen final states
+        run: |
+          set -euo pipefail
+          for dir in a b; do sed "s#  result/#  $dir/#" "$dir/RANKING.sha256" | sha256sum -c -; done
+          diff -r a b
+          python3 - <<'PY'
+          import json
+          from pathlib import Path
+          r=json.loads(Path("a/RANKING.json").read_text())
+          r.update(status="PASS",independent_receipt_match=True,exact_final_state_matches=12,
+                   total_exact_codec_replays=2*r["exact_codec_replays"])
+          Path("RANKING-ACCEPT.json").write_text(json.dumps(r,sort_keys=True)+"\n")
+          print("QUANT_COMPOSITION_ACCEPT|"+json.dumps(r,sort_keys=True))
+          PY
+          sha256sum RANKING-ACCEPT.json > RANKING-ACCEPT.sha256
+      - uses: actions/upload-artifact@v4
+        with:
+          name: quant-composition-acceptance
+          path: |
+            RANKING-ACCEPT.json
+            RANKING-ACCEPT.sha256
+          retention-days: 14
