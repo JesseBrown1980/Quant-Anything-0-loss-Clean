@@ -1,0 +1,272 @@
+name: Acer three-generation specialist learning
+on:
+  pull_request:
+    paths:
+      - 'research/acer-contract/generational_learning.py'
+      - '.github/workflows/acer-generational-learning.yml'
+permissions:
+  contents: read
+  actions: read
+jobs:
+  prepare:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Authenticate frozen vocabulary and inherited operational state
+        run: |
+          set -euo pipefail
+          gh run download 46926623265 -n acer-ix-native-bank -D work
+          sha256sum -c work/GLYPH-BANK.sha256
+          chmod +x work/ix work/asolaria_codex
+          gh run download 47137648102 -n acer-resumable-learning-state -D work
+          sha256sum -c work/RESUME.sha256
+          gh run download 47154076926 -n acer-domain-function-expansion -D work
+          sha256sum -c work/DOMAIN-EXPANSION.sha256
+          gh run download 47181508641 -n acer-hierarchical-composition -D work
+          sha256sum -c work/HIERARCHICAL-COMPOSITION.sha256
+          xz -dc master-key/masterkey.xz > work/key.raw
+          for p in 12 13 17; do
+            gh run download 46547067299 -n wiki10-quant-part-$p -D input-$p
+            PART="$p" python3 - <<'PY'
+          import os
+          from pathlib import Path
+          code=Path("research/acer-contract/ix_train.py").read_text()
+          prefix=code.split("\naudit_registry()\n",1)
+          assert len(prefix)==2
+          exec(prefix[0])
+          p=os.environ["PART"]
+          sample(p,12000000,work/f"stream-{p}.bin")
+          PY
+            rm -rf "input-$p"
+          done
+          rm work/key.raw
+      - name: Build original tokenizer discovery extension in Rust 1.81
+        run: |
+          set -euo pipefail
+          test "$(git hash-object research/acer-contract/context_mixer.rs)" = 85ef4d15f084896661076044dbc625decc952d4d
+          test "$(git hash-object research/acer-contract/learned_glyph_sync.rs)" = 7dc2ed9da11bf9eedafdb233e77b387323fa8d05
+          test "$(git hash-object research/acer-contract/ix_chain.rs)" = fce9b6223d7828f531e365a83e07dddf9e04e720
+          test "$(git hash-object rust/src/main.rs)" = c836e8f0fc478d641c9fee00f38b5be6d5ba20c4
+          test "$(git hash-object research/joined-quant/path2.rs)" = c62cf03000b6dade20362b1baacea429d281e031
+          rustup toolchain install 1.81.0 --profile minimal --component clippy
+          cp rust/src/main.rs work/room_core.rs
+          cat research/acer-contract/sync_range.rs >> work/room_core.rs
+          cp research/joined-quant/path2.rs work/
+          sed 's/^fn main()/fn previous_sync_main()/' research/acer-contract/sync_online.rs > work/ix.rs
+          python3 research/acer-contract/ix_build.py
+          python3 research/acer-contract/white_room_hierarchical_composition.py build
+          rustup run 1.81.0 clippy-driver --edition=2021 -O -C strip=symbols -F unsafe_code -F clippy::float_arithmetic -F clippy::float_cmp -F clippy::cast_precision_loss work/ix-compose.rs -o work/ix-compose
+      - name: Prepare generation zero from verified receiver states and separate new data
+        run: |
+          set -euo pipefail
+          gh run download 47234475746 -n acer-transfer-receiver-results -D previous
+          sed 's#  receiver/#  previous/#' previous/RECEIVER.sha256 | sha256sum -c -
+          python3 research/acer-contract/generational_learning.py prepare
+      - uses: actions/upload-artifact@v4
+        with:
+          name: generation-0-capsule
+          path: gen0/
+          retention-days: 14
+      - uses: actions/upload-artifact@v4
+        with:
+          name: generation-1-inputs
+          path: input1/
+          retention-days: 14
+      - uses: actions/upload-artifact@v4
+        with:
+          name: generation-2-inputs
+          path: input2/
+          retention-days: 14
+      - uses: actions/upload-artifact@v4
+        with:
+          name: generation-3-inputs
+          path: input3/
+          retention-days: 14
+  generation1:
+    needs: [prepare]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            research/acer-contract/generational_learning.py
+            research/acer-contract/transfer_learning.py
+          sparse-checkout-cone-mode: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: generation-0-capsule
+          path: incoming
+      - uses: actions/download-artifact@v4
+        with:
+          name: generation-1-inputs
+          path: new-input
+      - name: Continue learning using only preceding capsule and new inputs
+        run: |
+          set -euo pipefail
+          test ! -e work
+          test "$(find incoming -maxdepth 1 -type f | wc -l)" = 2
+          test "$(find new-input -maxdepth 1 -type f | wc -l)" = 2
+          python3 research/acer-contract/generational_learning.py run 1 incoming new-input outgoing
+      - uses: actions/upload-artifact@v4
+        with:
+          name: generation-1-capsule
+          path: |
+            outgoing/CAPSULE.tar
+            outgoing/CAPSULE.json
+          retention-days: 14
+      - uses: actions/upload-artifact@v4
+        with:
+          name: generation-1-receipt
+          path: outgoing/RESULT.json
+          retention-days: 14
+  generation2:
+    needs: [prepare, generation1]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            research/acer-contract/generational_learning.py
+            research/acer-contract/transfer_learning.py
+          sparse-checkout-cone-mode: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: generation-1-capsule
+          path: incoming
+      - uses: actions/download-artifact@v4
+        with:
+          name: generation-2-inputs
+          path: new-input
+      - name: Continue learning using only preceding capsule and new inputs
+        run: |
+          set -euo pipefail
+          test ! -e work
+          test "$(find incoming -maxdepth 1 -type f | wc -l)" = 2
+          test "$(find new-input -maxdepth 1 -type f | wc -l)" = 2
+          python3 research/acer-contract/generational_learning.py run 2 incoming new-input outgoing
+      - uses: actions/upload-artifact@v4
+        with:
+          name: generation-2-capsule
+          path: |
+            outgoing/CAPSULE.tar
+            outgoing/CAPSULE.json
+          retention-days: 14
+      - uses: actions/upload-artifact@v4
+        with:
+          name: generation-2-receipt
+          path: outgoing/RESULT.json
+          retention-days: 14
+  generation3:
+    needs: [prepare, generation2]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            research/acer-contract/generational_learning.py
+            research/acer-contract/transfer_learning.py
+          sparse-checkout-cone-mode: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: generation-2-capsule
+          path: incoming
+      - uses: actions/download-artifact@v4
+        with:
+          name: generation-3-inputs
+          path: new-input
+      - name: Continue learning using only preceding capsule and new inputs
+        run: |
+          set -euo pipefail
+          test ! -e work
+          test "$(find incoming -maxdepth 1 -type f | wc -l)" = 2
+          test "$(find new-input -maxdepth 1 -type f | wc -l)" = 2
+          python3 research/acer-contract/generational_learning.py run 3 incoming new-input outgoing
+      - uses: actions/upload-artifact@v4
+        with:
+          name: generation-3-capsule
+          path: |
+            outgoing/CAPSULE.tar
+            outgoing/CAPSULE.json
+          retention-days: 14
+      - uses: actions/upload-artifact@v4
+        with:
+          name: generation-3-receipt
+          path: outgoing/RESULT.json
+          retention-days: 14
+  reference:
+    needs: [prepare, generation1, generation2, generation3]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            research/acer-contract/generational_learning.py
+            research/acer-contract/transfer_learning.py
+          sparse-checkout-cone-mode: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: generation-0-capsule
+          path: gen0
+      - uses: actions/download-artifact@v4
+        with:
+          name: generation-1-inputs
+          path: input1
+      - uses: actions/download-artifact@v4
+        with:
+          name: generation-1-capsule
+          path: staged1
+      - uses: actions/download-artifact@v4
+        with:
+          name: generation-1-receipt
+          path: staged1
+      - uses: actions/download-artifact@v4
+        with:
+          name: generation-2-inputs
+          path: input2
+      - uses: actions/download-artifact@v4
+        with:
+          name: generation-2-capsule
+          path: staged2
+      - uses: actions/download-artifact@v4
+        with:
+          name: generation-2-receipt
+          path: staged2
+      - uses: actions/download-artifact@v4
+        with:
+          name: generation-3-inputs
+          path: input3
+      - uses: actions/download-artifact@v4
+        with:
+          name: generation-3-capsule
+          path: staged3
+      - uses: actions/download-artifact@v4
+        with:
+          name: generation-3-receipt
+          path: staged3
+      - name: Compare independently staged chain to single-runner sequential reference
+        run: |
+          set -euo pipefail
+          python3 research/acer-contract/generational_learning.py verify | tee GENERATION-ACCEPT.hbp
+          sha256sum GENERATION-ACCEPT.json GENERATION-ACCEPT.hbp > GENERATION-ACCEPT.sha256
+      - uses: actions/upload-artifact@v4
+        with:
+          name: acer-generational-learning-acceptance
+          path: |
+            GENERATION-ACCEPT.json
+            GENERATION-ACCEPT.hbp
+            GENERATION-ACCEPT.sha256
+          retention-days: 14
