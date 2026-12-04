@@ -1,5 +1,10 @@
 # Quant Anything, 0 loss: the clean version
 
+## November 29 — original-codec funnel tournament
+
+[Matched-input contest and source pins](contest/README.md). Six public fixtures, exact original P-NP Omnibit40, Quant room/stream, legacy Crown VC65 at k=10, raw and standard compression controls; whole-file funnel counts all required components and independently restores selected archives. Six-source hosted contest PASS: all six workers and fan-in succeeded in [run 46338073681](https://github.com/JesseBrown1980/Quant-Anything-0-loss-Clean/actions/runs/46338073681). [Exact 78-result receipt](contest/RESULT-SIX-SOURCES-20261129.hbp). Crown VC65 beat the best tested conventional codec on four of six fixtures. Separate shared-key and standalone BPC; no address-only compression claim.
+
+
 Programs, the master key, and a set of codexes that return enwik10. Everything here runs with Rust 1.81 or later and
 nothing else: no Node, no Python, no outside crates in the codex program, integers only.
 
@@ -176,3 +181,7 @@ asolaria_codex resolve CODEX STORE-INDEX.hbp                the codex names its 
 Both programs pass `cargo clippy --release -- -D warnings` on Rust 1.81. The workflow in
 [`.github/workflows/check.yml`](.github/workflows/check.yml) builds them on a clean machine and runs the example and
 the round trip above on every push.
+
+## Full Wikipedia benchmark — source-pinned scale extension
+
+[Twenty-worker workflow](./.github/workflows/wiki-codec-contest.yml). Full enwik8 (100,000,000 bytes) and enwik9 (1,000,000,000 bytes), SHA-256 verified against the original V74 corpus. Eight arms per full corpus: raw, gzip -9, bzip2 -9, xz -9, zstd -19, original VC65 k=10, original Quant stream and original Quant rooms. Four additional workers compare the original Omnibit40 block functions, Crown, XZ and Quant stream on the same first 10,000,000 bytes of enwik9; Omnibit is explicitly not a full-corpus result. All candidates build the actual FNL1 archive, pay headers and source digest and all key/stub components, extract and decode byte-for-byte, and report exact rational BPC. Full key cost and shared-key cost remain separate. Fan-in selects minimum verified archive sizes per corpus; candidate files are not retained by the hosted receipts. No block-adaptive or new compression algorithm is claimed. Historical [V74 verification](https://github.com/JesseBrown1980/STEER-QNN-and-NN/actions/runs/43654237138) reproduced the 170,545,862-byte VC65 enwik9 payload, SHA-256 c35dc7550332a891a391af01904c294d1b58579271e8b505654d738b5748fd22, and restored the full corpus. The new Crown arm requires that exact payload; full-corpus new results pending. Legacy Crown is not a native no-float acceptance result. The full historical encoder and decoder took roughly two hours each; this is an observed old runtime, not a promise.

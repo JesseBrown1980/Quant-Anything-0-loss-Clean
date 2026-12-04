@@ -1,0 +1,144 @@
+name: Full Wikipedia original-codec funnel contest
+on:
+  pull_request:
+    paths:
+      - 'contest/wiki-run.sh'
+      - '.github/workflows/wiki-codec-contest.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: wiki-codec-contest-${{ github.ref }}-${{ github.sha }}
+  cancel-in-progress: false
+jobs:
+  wiki:
+    name: Wikipedia ${{ matrix.corpus }} ${{ matrix.arm }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 360
+    strategy:
+      fail-fast: false
+      max-parallel: 20
+      matrix:
+        corpus: [enwik8, enwik9]
+        arm: [raw, gzip, bzip2, xz, zstd, crown, quant_stream, quant_rooms]
+        include:
+          - {corpus: enwik9-prefix10m, arm: pnp_omnibit}
+          - {corpus: enwik9-prefix10m, arm: crown}
+          - {corpus: enwik9-prefix10m, arm: xz}
+          - {corpus: enwik9-prefix10m, arm: quant_stream}
+    env:
+      CORPUS: ${{ matrix.corpus }}
+      ARM: ${{ matrix.arm }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        if: matrix.arm == 'crown'
+        with:
+          repository: JesseBrown1980/Quant-anything-0-loss
+          ref: e979ebe114f32c5b6ab9c2325e252c4b8ce28ddd
+          path: upstream-crown
+          persist-credentials: false
+          sparse-checkout: crown-codec/rust/variants/vc65.rs
+          sparse-checkout-cone-mode: false
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        if: matrix.arm == 'pnp_omnibit'
+        with:
+          repository: JesseBrown1980/P-NP
+          ref: f4c73fb630c38fc05628be2e6ff7a78643167867
+          path: upstream-pnp
+          persist-credentials: false
+          sparse-checkout: |
+            native
+            policy
+      - name: Build exact source-pinned codec and framing
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p work evidence
+          rustup toolchain install 1.81.0 --profile minimal
+          rustc +1.81.0 --edition=2021 -O contest/funnel.rs -o work/funnel
+          git rev-parse HEAD > evidence/HEAD
+          sha256sum contest/funnel.rs contest/wiki-run.sh > evidence/SOURCE.sha256
+          if [[ "$ARM" = quant_* ]]; then
+            test "$(git hash-object rust/src/main.rs)" = c836e8f0fc478d641c9fee00f38b5be6d5ba20c4
+            grep '  master-key/masterkey.xz$' SHA256SUMS | sha256sum -c -
+            sha256sum rust/src/main.rs master-key/masterkey.xz >> evidence/SOURCE.sha256
+            rustc +1.81.0 --edition=2021 -O rust/src/main.rs -o work/quant
+          elif [ "$ARM" = crown ]; then
+            test "$(git -C upstream-crown rev-parse HEAD)" = e979ebe114f32c5b6ab9c2325e252c4b8ce28ddd
+            test "$(git hash-object upstream-crown/crown-codec/rust/variants/vc65.rs)" = 308f0aa08d248add9bd8211159fb60c5295c0283
+            sha256sum upstream-crown/crown-codec/rust/variants/vc65.rs contest/crown_original_wrapper.rs >> evidence/SOURCE.sha256
+            CROWN_SOURCE="$PWD/upstream-crown/crown-codec/rust/variants/vc65.rs" rustc +1.81.0 --edition=2021 -O contest/crown_original_wrapper.rs -o work/crown
+          elif [ "$ARM" = pnp_omnibit ]; then
+            test "$(git -C upstream-pnp rev-parse HEAD)" = f4c73fb630c38fc05628be2e6ff7a78643167867
+            test "$(git hash-object upstream-pnp/native/src/tls_omnibit_gc.rs)" = 9a4e01efde3e094d2502cc23eeb416db1c256278
+            test "$(git hash-object upstream-pnp/native/src/omega_operator_catalog.rs)" = 1535e158b21b1c2b9ece4dce84e0e9779498ec19
+            sha256sum upstream-pnp/native/src/tls_omnibit_gc.rs upstream-pnp/native/src/omega_operator_catalog.rs contest/omnibit_original_test.rs >> evidence/SOURCE.sha256
+            cp upstream-pnp/native/src/tls_omnibit_gc.rs work/original.rs
+            printf '\n' >> upstream-pnp/native/src/tls_omnibit_gc.rs
+            cat contest/omnibit_original_test.rs >> upstream-pnp/native/src/tls_omnibit_gc.rs
+            head -c "$(wc -c < work/original.rs)" upstream-pnp/native/src/tls_omnibit_gc.rs | cmp work/original.rs -
+            cargo +1.81.0 test --release --locked --offline --manifest-path upstream-pnp/native/Cargo.toml --lib --no-run
+          fi
+          gzip --version | head -n 1 > evidence/versions
+          xz --version >> evidence/versions
+          zstd --version >> evidence/versions
+          rustc +1.81.0 --version >> evidence/versions
+      - name: Complete Wikipedia encode, archive framing and independent decode
+        shell: bash
+        run: |
+          set -euo pipefail
+          bash contest/wiki-run.sh | tee evidence/RESULT.hbp
+          grep -E '^WIKI_RESULT\|' evidence/RESULT.hbp
+          (cd evidence && sha256sum HEAD SOURCE.sha256 RESULT.hbp versions *.time 2>/dev/null > CHECKSUMS) || (cd evidence && sha256sum HEAD SOURCE.sha256 RESULT.hbp versions > CHECKSUMS)
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: wiki-${{ matrix.corpus }}-${{ matrix.arm }}
+          path: evidence/
+          if-no-files-found: error
+          retention-days: 30
+  fan-in:
+    needs: wiki
+    if: always()
+    runs-on: ubuntu-24.04
+    env:
+      STATUS: ${{ needs.wiki.result }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: wiki-*
+          path: receipts
+      - name: Compare all exact archive sizes and seal winner receipts
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$STATUS" = success
+          mkdir -p sealed
+          for corpus in enwik8 enwik9 enwik9-prefix10m; do
+            if [ "$corpus" = enwik9-prefix10m ]; then arms="pnp_omnibit crown xz quant_stream"; else arms="raw gzip bzip2 xz zstd crown quant_stream quant_rooms"; fi
+            for arm in $arms; do
+              d="receipts/wiki-$corpus-$arm"
+              (cd "$d" && sha256sum -c CHECKSUMS)
+              grep -E "^WIKI_RESULT\|corpus=$corpus\|arm=$arm\|.*\|restore=EXACT$" "$d/RESULT.hbp" >> sealed/RESULTS.hbp
+              grep '^WIKI_SHARED_KEY|' "$d/RESULT.hbp" >> sealed/SHARED-KEY.hbp || true
+              cat "$d/HEAD" >> sealed/HEADS
+            done
+          done
+          test "$(wc -l < sealed/RESULTS.hbp)" -eq 20
+          test "$(sort -u sealed/HEADS | wc -l)" -eq 1
+          for corpus in enwik8 enwik9 enwik9-prefix10m; do
+            rows=$(grep "^WIKI_RESULT|corpus=$corpus|" sealed/RESULTS.hbp)
+            test "$(printf '%s\n' "$rows" | cut -d'|' -f5 | sort -u | wc -l)" -eq 1
+            printf '%s\n' "$rows" | awk -F'|' '{split($7,a,"="); print a[2],$0}' | sort -n | head -n 1 >> sealed/WINNERS.hbp
+          done
+          cat sealed/RESULTS.hbp sealed/SHARED-KEY.hbp sealed/WINNERS.hbp
+          echo 'WIKI_FAN_IN_PASS|full_corpora=2|prefix_corpora=1|verified_candidates=20|scope=WHOLE_FILE_SELECTION|json=0'
+          (cd sealed && sha256sum RESULTS.hbp SHARED-KEY.hbp WINNERS.hbp HEADS > SHA256SUMS)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: wikipedia-funnel-sealed
+          path: sealed/
+          if-no-files-found: error
