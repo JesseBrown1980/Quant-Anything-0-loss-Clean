@@ -1,0 +1,149 @@
+name: Original Quant rooms and Rime Path2 restoration
+on:
+  pull_request:
+    paths:
+      - 'contest/ORIGINAL-RIME-QUANT-PREPARATION.md'
+      - '.github/workflows/original-quant-rime.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  prepare:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          repository: JesseBrown1980/Quant-anything-0-loss
+          ref: e979ebe114f32c5b6ab9c2325e252c4b8ce28ddd
+          path: original
+          persist-credentials: false
+          sparse-checkout: |
+            rust/src/main.rs
+            rust-leaves/src/main.rs
+          sparse-checkout-cone-mode: false
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          repository: JesseBrown1980/path2-two-shadow-recovery
+          ref: e1c63037a800634eecbe91fcdcf00a74e4934dc1
+          path: original-path2
+          persist-credentials: false
+          sparse-checkout: src/lib.rs
+          sparse-checkout-cone-mode: false
+      - name: Authenticate original source and exact room sample
+        run: |
+          set -euo pipefail
+          mkdir -p work release/direct release/path2 release/common evidence
+          test "$(git hash-object original/rust/src/main.rs)" = c836e8f0fc478d641c9fee00f38b5be6d5ba20c4
+          test "$(git hash-object original/rust-leaves/src/main.rs)" = 3bb7cbf1f023a67abcbf24c654f36ad404da2ffb
+          test "$(git hash-object original-path2/src/lib.rs)" = c62cf03000b6dade20362b1baacea429d281e031
+          grep '  master-key/masterkey.xz$' SHA256SUMS | sha256sum -c -
+          grep '  example/enwik10-first-rooms/' SHA256SUMS | sha256sum -c -
+          rustup toolchain install 1.81.0 --profile minimal --component clippy
+          cp original/rust/src/main.rs release/common/quant.rs
+          cp original/rust-leaves/src/main.rs release/path2/leaves.rs
+          cp original-path2/src/lib.rs release/path2/path2.rs
+          cp master-key/masterkey.xz release/common/key.xz
+          rustc +1.81.0 --edition=2021 -O -F unsafe-code release/common/quant.rs -o work/quant
+          rustc +1.81.0 --edition=2021 -O -F unsafe-code --crate-type rlib --crate-name path2_two_shadow_recovery release/path2/path2.rs -o work/libpath2_two_shadow_recovery.rlib
+          rustc +1.81.0 --edition=2021 -O -F unsafe-code --extern path2_two_shadow_recovery=work/libpath2_two_shadow_recovery.rlib release/path2/leaves.rs -o work/leaves
+          xz -dc release/common/key.xz > work/key.raw
+          work/quant unpack work/key.raw 2 example/enwik10-first-rooms/enwik10-first-14000.rooms work/prefix
+          echo '65775c95ba220e9cc45bf6f2e80ce2ab738a78e1bb89ed9dbfa29f8a5980835b  work/prefix' | sha256sum -c -
+          head -c 1000000 work/prefix > work/source
+          rm work/prefix
+          sha256sum work/source | cut -d' ' -f1 > release/common/source.sha256
+          echo 1000000 > release/common/source.size
+      - name: Original Quant room encoding and black projection
+        run: |
+          set -euo pipefail
+          work/quant drill work/source release/common/source.qr | tee evidence/DRILL.hbp
+          test "$(wc -c < release/common/source.qr)" -eq 3200
+          work/quant pack work/key.raw 2 work/source release/direct/body.rooms release/direct/body.stubs | tee evidence/DIRECT.hbp
+          work/leaves black work/source work/leaves-dir | tee evidence/BLACK.hbp
+          for i in 2 4 6; do
+            f=work/leaves-dir/leaf-cylinder-$i.u32
+            work/quant pack work/key.raw 2 "$f" "release/path2/leaf-$i.rooms" "release/path2/leaf-$i.stubs" | tee "evidence/LEAF-$i.hbp"
+            sha256sum "$f" | cut -d' ' -f1 > "release/path2/leaf-$i.sha256"
+            wc -c < "$f" > "release/path2/leaf-$i.size"
+          done
+          rm -rf work/source work/leaves-dir work/key.raw
+          test ! -e work/source
+          for route in direct path2; do
+            rooms=$(find "release/$route" -name '*.rooms' -printf '%s\n' | awk '{s+=$1} END{print s}')
+            stubs=$(find "release/$route" -name '*.stubs' -printf '%s\n' | awk '{s+=$1} END{print s}')
+            common=$(find release/common -type f -printf '%s\n' | awk '{s+=$1} END{print s}')
+            own=$(find "release/$route" -type f -printf '%s\n' | awk '{s+=$1} END{print s}')
+            total=$((common+own))
+            echo "ORIGINAL_QUANT_PAID|route=$route|room_bytes=$rooms|stub_bytes=$stubs|common_bytes=$common|package_bytes=$total|bpc_exact=$((8*total))/1000000|compiler_external=YES" | tee -a evidence/PAID.hbp
+          done
+          (cd release && find . -type f -print0 | sort -z | xargs -0 sha256sum > ../evidence/PACKAGE.sha256)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: original-quant-rime-pieces
+          path: release/
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        with:
+          name: original-quant-rime-preparation
+          path: evidence/
+          if-no-files-found: error
+  restore:
+    needs: prepare
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: original-quant-rime-pieces
+          path: release
+      - uses: actions/download-artifact@v4
+        with:
+          name: original-quant-rime-preparation
+          path: evidence
+      - name: Restore from paid rooms and three leaves only
+        run: |
+          set -euo pipefail
+          (cd release && sha256sum -c ../evidence/PACKAGE.sha256)
+          mkdir -p work/leaves-dir
+          rustup toolchain install 1.81.0 --profile minimal --component clippy
+          for src in common/quant path2/path2 path2/leaves; do
+            opts=()
+            case "$src" in
+              path2/path2) opts+=(--crate-type rlib --crate-name path2_two_shadow_recovery); bin=libpath2_two_shadow_recovery.rlib ;;
+              path2/leaves) opts+=(--extern path2_two_shadow_recovery=work/libpath2_two_shadow_recovery.rlib); bin=leaves ;;
+              *) bin=quant ;;
+            esac
+            rustup run 1.81.0 clippy-driver --edition=2021 -O -F unsafe-code -F clippy::float_arithmetic -F clippy::float_cmp -F clippy::cast_precision_loss "${opts[@]}" "release/$src.rs" -o "work/$bin"
+            rustc +1.81.0 --edition=2021 -O --emit=llvm-ir "${opts[@]}" "release/$src.rs" -o "work/$bin.ll"
+          done
+          if grep -En ' = (fneg|fadd|fsub|fmul|fdiv|frem|fcmp|fptosi|fptoui|sitofp|uitofp|fpext|fptrunc) ' work/*.ll; then exit 1; fi
+          xz -dc release/common/key.xz > work/key.raw
+          expected=$(cat release/common/source.sha256)
+          size=$(cat release/common/source.size)
+          work/quant unpack work/key.raw 2 release/direct/body.rooms work/direct
+          echo "$expected  work/direct" | sha256sum -c -
+          rm work/direct
+          for i in 2 4 6; do
+            work/quant unpack work/key.raw 2 "release/path2/leaf-$i.rooms" "work/leaves-dir/leaf-cylinder-$i.u32"
+            echo "$(cat release/path2/leaf-$i.sha256)  work/leaves-dir/leaf-cylinder-$i.u32" | sha256sum -c -
+          done
+          work/leaves hold work/leaves-dir 2 4 "$size" | tee evidence/HOLD.hbp
+          grep 'outcome=HELD.*bytes_emitted=0' evidence/HOLD.hbp
+          work/leaves white work/leaves-dir 2 4 6 "$size" work/restore | tee evidence/WHITE.hbp
+          echo "$expected  work/restore" | sha256sum -c -
+          work/quant drill work/restore work/restored.qr
+          cmp work/restored.qr release/common/source.qr
+          cp work/leaves-dir/leaf-cylinder-2.u32 work/leaf.saved
+          printf '\377\377\377\377' | dd of=work/leaves-dir/leaf-cylinder-2.u32 bs=1 count=4 conv=notrunc status=none
+          if work/leaves white work/leaves-dir 2 4 6 "$size" work/bad && echo "$expected  work/bad" | sha256sum -c -; then exit 1; fi
+          rm -rf work
+          echo "ORIGINAL_QUANT_RIME_PASS|source_bytes=$size|sha256=$expected|direct=EXACT|three_leaves=EXACT|two_leaves=HELD|mutation=REJECTED|drill_watcher=EXACT|crown=NOT_USED|scope=ROOM_AND_PATH2_GATE" | tee evidence/RESULT.hbp
+      - uses: actions/upload-artifact@v4
+        with:
+          name: original-quant-rime-verified
+          path: evidence/
+          if-no-files-found: error
