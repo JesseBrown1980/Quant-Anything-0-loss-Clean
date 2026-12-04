@@ -1,11 +1,12 @@
 # Verified Acer research consolidation — 2026-12-03
 
-This record consolidates the cumulative research ancestry of PRs 22–60, not production deployment. Original PR histories, positive and negative measurements, and the late PR52 correction remain preserved. The component-head Actions runs listed below were checked for completed successful conclusions. A workflow success establishes its stated test contract, not improvement by every tested arm.
+This record consolidates the cumulative research ancestry of PRs 22–61 and subsequent accepted PRs 64–66, not production deployment. Original PR histories, positive and negative measurements, and the late PR52 correction remain preserved. The component-head Actions runs listed below were checked for completed successful conclusions. A workflow success establishes its stated test contract, not improvement by every tested arm.
 
 - Cumulative source head: `2e1900295e66d0ce2c0c8f395abdd16b9bcc973b` (PR60).
 - Verified glyph correction: `0ec2cd4e8a85c8e3bc5f7b632353ad15f6e3a85a` (PR52).
 - Reconciliation merge: `1ad960105e44e561f906075e4055ac6bd0f13b0a` (PR62); comparison against PR60 shows only the corrected glyph-equivalence file changed.
-- PR61 is excluded from this consolidation pending its own hosted verdict.
+- PR61 was independently accepted and subsequently merged at `4eb99ffb19b3538d10a29e0f6758f6bcd0d4d429`.
+- PR64–66 merged after successful hosted verification; PR66 merge `b8b1c0d4d759f5eb8174be4a4852c5c2aebc592c`.
 
 ## Hosted verification index
 
@@ -51,6 +52,11 @@ This record consolidates the cumulative research ancestry of PRs 22–60, not pr
 | [#59](https://github.com/JesseBrown1980/Quant-Anything-0-loss-Clean/pull/59) | [47180644244](https://github.com/JesseBrown1980/Quant-Anything-0-loss-Clean/actions/runs/47180644244) | success |
 | [#60](https://github.com/JesseBrown1980/Quant-Anything-0-loss-Clean/pull/60) | [47181508641](https://github.com/JesseBrown1980/Quant-Anything-0-loss-Clean/actions/runs/47181508641) | success |
 
+| [#61](https://github.com/JesseBrown1980/Quant-Anything-0-loss-Clean/pull/61) | [47198040781](https://github.com/JesseBrown1980/Quant-Anything-0-loss-Clean/actions/runs/47198040781) | success |
+| [#64](https://github.com/JesseBrown1980/Quant-Anything-0-loss-Clean/pull/64) | [47228775301](https://github.com/JesseBrown1980/Quant-Anything-0-loss-Clean/actions/runs/47228775301) | success |
+| [#65](https://github.com/JesseBrown1980/Quant-Anything-0-loss-Clean/pull/65) | [47233698522](https://github.com/JesseBrown1980/Quant-Anything-0-loss-Clean/actions/runs/47233698522) | success |
+| [#66](https://github.com/JesseBrown1980/Quant-Anything-0-loss-Clean/pull/66) | [47234475746](https://github.com/JesseBrown1980/Quant-Anything-0-loss-Clean/actions/runs/47234475746) | success |
+
 ## Accepted result and research boundaries
 
 - PR51 independently restored 10,000,000,000 bytes; complete archive 2,604,431,360 bytes including compact learning evidence and its reconstruction source. SHA-256: `a9c2685fe913b9a632d8b32e5484bb9b01a3affa727108c0099093abadbd90ea`.
@@ -62,3 +68,10 @@ This record consolidates the cumulative research ancestry of PRs 22–60, not pr
 - PR60: 36 exact replays, 24 candidate evaluations and three deterministic discovery checks; second-level definitions admitted in all three tested domains. Held-out savings relative to first-level specialist: Wiki 38 B, generated code 1129 B, generated table 49 B. First-level alternative was better on the generated table.
 
 Research code is not proof of arbitrary mathematical function synthesis or independent-corpus generalization. Python harnesses orchestrate existing integer Rust executables and experiments; they are not a native-only production implementation. GitHub Actions artifacts have finite retention, so run references and hashes do not constitute indefinite storage of the artifacts themselves. Preserve archive and artifact provenance separately. Earlier unrelated contest branches are not included.
+
+## December 4 acceptance update
+
+- PR61: 144 exact replays, 72 token-count matches, nine deterministic checks. Shared tokenization 156,436,110 ns versus eight-bank reference encoding 26,538,245,118 ns on nine batches; no universal speed claim.
+- PR64: three physical packages, 36 record and 72 segment replays, nine corruption controls. Combined library 5,939,200 B versus routed 5,959,680 B. All restored 12,000,000 bytes exactly.
+- PR65: five physical packages, 168 record and 336 segment replays, 16 intra-batch route switches. Fine dynamic and fine static both 6,389,760 B; mixed-payload improvement 2,250 B did not outweigh predictor resets and package overhead. Coarse union 5,918,720 B.
+- PR66: sender and receiver each 75 exact codec replays, 12 restart checks, nine corruption controls; six exact final-state matches and complete matching receipts. Initial operational states 244/256/256 B, full capsule 7,659,520 B. Transferred credits acquired four additional second-level definitions; neutralized credits acquired five. Held-out savings transferred/neutral: code 147/147 B, table 25/25 B, Wiki 164/226 B. Transfer is reproducible, but benefit from historical gain credits was not established. Same learner implementation on separate runners, not independent algorithmic validation.
