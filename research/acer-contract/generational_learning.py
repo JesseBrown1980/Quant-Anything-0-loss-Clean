@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Three-generation transfer: each receiver gets only predecessor capsule and
 new inputs. Same learner code, independent processes/runners, deterministic
-uninterrupted reference. Historical credit benefit is measured, not assumed.
+single-runner sequential reference. Historical credit benefit is measured, not assumed.
 """
 import json,os,pathlib,sys,tempfile
 from transfer_learning import (W,N,DOMAINS,sha,require,open_state,seal,split_bank,
@@ -125,7 +125,7 @@ def verify():
         result.append(json.loads((staged/"RESULT.json").read_text()))
     out={"status":"PASS","scope":"THREE_SUCCESSIVE_INDEPENDENT_RECEIVERS",
       "generations":result,"exact_receipt_matches":3,"exact_capsule_matches":3,
-      "exact_final_state_matches":18,"exact_codec_replays_total":2*sum(r["exact_codec_replays"] for r in result),
+      "exact_generation_state_matches":18,"exact_codec_replays_total":2*sum(r["exact_codec_replays"] for r in result),
       "all_full_trial_budgets":all(r["full_trial_budget"] for r in result),
       "independent_algorithm":"NOT_CLAIMED","old_training_data_transferred":0,
       "historical_ledger_transferred":0,"synthetic_code_table":True,"wiki_not_independent_corpus":True}
