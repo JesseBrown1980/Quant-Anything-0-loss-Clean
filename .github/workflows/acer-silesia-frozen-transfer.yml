@@ -1,0 +1,123 @@
+name: Acer independent Silesia frozen transfer
+on:
+  pull_request:
+    paths:
+      - 'research/acer-contract/silesia_frozen_transfer.py'
+      - '.github/workflows/acer-silesia-frozen-transfer.yml'
+permissions:
+  contents: read
+  actions: read
+jobs:
+  freeze:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            research/acer-contract/silesia_frozen_transfer.py
+            research/acer-contract/transfer_learning.py
+          sparse-checkout-cone-mode: false
+      - name: Freeze authenticated banks before acquiring external evaluation data
+        run: |
+          set -euo pipefail
+          gh run download 47332925421 -n generation-3-capsule -D previous
+          gh run download 47350676241 -n quant-composition-a -D ranked
+          sed 's#  result/#  ranked/#' ranked/RANKING.sha256 | sha256sum -c -
+          gh run download 47180644244 -n acer-specialist-routing -D inherited
+          python3 research/acer-contract/silesia_frozen_transfer.py freeze
+      - uses: actions/upload-artifact@v4
+        with:
+          name: silesia-frozen-banks
+          path: frozen/
+          retention-days: 14
+  source:
+    needs: freeze
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            research/acer-contract/silesia_frozen_transfer.py
+            research/acer-contract/transfer_learning.py
+          sparse-checkout-cone-mode: false
+      - name: Verify published corpus lengths and digests; seal predetermined slices
+        run: |
+          set -euo pipefail
+          curl --fail --location --retry 3 --max-time 600 --max-filesize 100000000 https://www.mattmahoney.net/dc/silesia.zip -o silesia.zip
+          python3 research/acer-contract/silesia_frozen_transfer.py samples
+          rm silesia.zip
+      - uses: actions/upload-artifact@v4
+        with:
+          name: silesia-independent-samples
+          path: samples/
+          retention-days: 7
+  encode:
+    needs: [freeze, source]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            research/acer-contract/silesia_frozen_transfer.py
+            research/acer-contract/transfer_learning.py
+          sparse-checkout-cone-mode: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: silesia-frozen-banks
+          path: frozen
+      - uses: actions/download-artifact@v4
+        with:
+          name: silesia-independent-samples
+          path: samples
+      - name: Encode five physical matched packages
+        run: |
+          set -euo pipefail
+          python3 research/acer-contract/silesia_frozen_transfer.py encode
+          sha256sum packages/*.tar packages/BUILD.json > packages/PACKAGES.sha256
+      - uses: actions/upload-artifact@v4
+        with:
+          name: silesia-physical-packages
+          path: packages/
+          retention-days: 14
+  independent-play:
+    needs: encode
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            research/acer-contract/silesia_frozen_transfer.py
+            research/acer-contract/transfer_learning.py
+          sparse-checkout-cone-mode: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: silesia-physical-packages
+          path: packages
+      - name: Reconstruct from packages without source, models or learning history
+        run: |
+          set -euo pipefail
+          test ! -e samples
+          test ! -e frozen
+          test ! -e previous
+          sha256sum -c packages/PACKAGES.sha256
+          python3 research/acer-contract/silesia_frozen_transfer.py play | tee SILESIA-ACCEPT.hbp
+          sha256sum SILESIA-ACCEPT.json SILESIA-ACCEPT.hbp > SILESIA-ACCEPT.sha256
+      - uses: actions/upload-artifact@v4
+        with:
+          name: silesia-independent-acceptance
+          path: |
+            SILESIA-ACCEPT.json
+            SILESIA-ACCEPT.hbp
+            SILESIA-ACCEPT.sha256
+          retention-days: 14
