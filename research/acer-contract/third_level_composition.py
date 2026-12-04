@@ -14,7 +14,11 @@ PINS={"wiki":"08eb10dd674f865553ac7d2069c3a03ffd4034f7b3f9aef8a759fd2ac57931eb",
 ARMS=("frozen","second","third")
 def dump(p,r):p.write_text(json.dumps(r,sort_keys=True)+"\n")
 def build():
-    s=(W/"ix.rs").read_text()
+    source=(W/"ix.rs").read_text()
+    marker="// Experimental IX-060 vocabulary/catalog/chain adapter, not live office code."
+    require(source.count(marker)==1)
+    prefix,s=source.split(marker,1)
+    s=marker+s
     def change(a,b):
         nonlocal s
         require(s.count(a)==1);s=s.replace(a,b,1)
@@ -34,7 +38,7 @@ def build():
     change(marker,extra+"\n"+marker)
     change('  "train" if a.len()==6=>ix_train(&mut dict,&std::fs::read(&a[3])?,&a[4],&a[5]),',
            '  "discover-level" if a.len()==5=>{let bank=IxBank::load(&dict,&a[4])?;ix_discover_level(&mut dict,&a[3],&bank)},')
-    (W/"ix-third.rs").write_text(s)
+    (W/"ix-third.rs").write_text(prefix+s)
 def bank3(g,first,second,third):
     require(all(len(x)<=512 for x in (first,second,third)) and 1024+len(first)+len(second)+len(third)<=2048)
     return b"ACERIX03"+digest(g)+struct.pack("<HHH",len(first),len(second),len(third))+b"".join(struct.pack("<HH",*p) for p in first+second+third)
