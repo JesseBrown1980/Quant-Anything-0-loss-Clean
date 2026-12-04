@@ -1,0 +1,263 @@
+name: Enwik10 public-stream GitRAM 20-leaf funnel
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: enwik10-gitram-${{ github.sha }}
+  cancel-in-progress: false
+jobs:
+  source:
+    # Operator HOLD: no source acquisition or dependent leaf jobs until explicitly re-enabled.
+    if: ${{ false }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Stream dated English Wikipedia corpus and seal source hashes
+        run: bash contest/enwik10-public-source.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: source-manifest
+          path: |
+            source/*.hbp
+            source/*.sha256
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        with:
+          name: source-part-00
+          path: source/part-00.gz
+          compression-level: 0
+          retention-days: 1
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        with:
+          name: source-part-01
+          path: source/part-01.gz
+          compression-level: 0
+          retention-days: 1
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        with:
+          name: source-part-02
+          path: source/part-02.gz
+          compression-level: 0
+          retention-days: 1
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        with:
+          name: source-part-03
+          path: source/part-03.gz
+          compression-level: 0
+          retention-days: 1
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        with:
+          name: source-part-04
+          path: source/part-04.gz
+          compression-level: 0
+          retention-days: 1
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        with:
+          name: source-part-05
+          path: source/part-05.gz
+          compression-level: 0
+          retention-days: 1
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        with:
+          name: source-part-06
+          path: source/part-06.gz
+          compression-level: 0
+          retention-days: 1
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        with:
+          name: source-part-07
+          path: source/part-07.gz
+          compression-level: 0
+          retention-days: 1
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        with:
+          name: source-part-08
+          path: source/part-08.gz
+          compression-level: 0
+          retention-days: 1
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        with:
+          name: source-part-09
+          path: source/part-09.gz
+          compression-level: 0
+          retention-days: 1
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        with:
+          name: source-part-10
+          path: source/part-10.gz
+          compression-level: 0
+          retention-days: 1
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        with:
+          name: source-part-11
+          path: source/part-11.gz
+          compression-level: 0
+          retention-days: 1
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        with:
+          name: source-part-12
+          path: source/part-12.gz
+          compression-level: 0
+          retention-days: 1
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        with:
+          name: source-part-13
+          path: source/part-13.gz
+          compression-level: 0
+          retention-days: 1
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        with:
+          name: source-part-14
+          path: source/part-14.gz
+          compression-level: 0
+          retention-days: 1
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        with:
+          name: source-part-15
+          path: source/part-15.gz
+          compression-level: 0
+          retention-days: 1
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        with:
+          name: source-part-16
+          path: source/part-16.gz
+          compression-level: 0
+          retention-days: 1
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        with:
+          name: source-part-17
+          path: source/part-17.gz
+          compression-level: 0
+          retention-days: 1
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        with:
+          name: source-part-18
+          path: source/part-18.gz
+          compression-level: 0
+          retention-days: 1
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        with:
+          name: source-part-19
+          path: source/part-19.gz
+          compression-level: 0
+          retention-days: 1
+          if-no-files-found: error
+  leaf:
+    needs: source
+    runs-on: ubuntu-24.04
+    timeout-minutes: 360
+    strategy:
+      fail-fast: false
+      max-parallel: 20
+      matrix:
+        cell: [0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19]
+    env:
+      CELL: ${{ matrix.cell }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          repository: JesseBrown1980/Quant-anything-0-loss
+          ref: e979ebe114f32c5b6ab9c2325e252c4b8ce28ddd
+          path: upstream-crown
+          persist-credentials: false
+          sparse-checkout: crown-codec/rust/variants/vc65.rs
+          sparse-checkout-cone-mode: false
+      - id: id
+        run: printf 'id=%02d\n' "$CELL" >> "$GITHUB_OUTPUT"
+      - uses: actions/download-artifact@v4
+        with:
+          name: source-manifest
+          path: source
+      - uses: actions/download-artifact@v4
+        with:
+          name: source-part-${{ steps.id.outputs.id }}
+          path: source
+      - name: Exact original codecs and source-free inverse
+        run: |
+          set -euo pipefail
+          rustup toolchain install 1.81.0 --profile minimal
+          bash contest/enwik10-build.sh crown
+          git rev-parse HEAD > evidence/HEAD
+          bash contest/enwik10-gitram-cell.sh | tee evidence/RESULT.hbp
+          (cd evidence && sha256sum HEAD RESULT.hbp selected.fnl reconstructed.gz > CHECKSUMS)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: leaf-${{ steps.id.outputs.id }}
+          path: evidence/
+          compression-level: 0
+          retention-days: 7
+          if-no-files-found: error
+  fan-in:
+    needs: [source,leaf]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: source-manifest
+          path: source
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: leaf-*
+          path: leaves
+      - name: Validate all leaves and ordered full-body SHA, seal paid archive ledger
+        run: |
+          set -euo pipefail
+          (cd source && sha256sum -c MANIFEST.sha256)
+          mkdir -p sealed
+          cp source/*.hbp source/*.sha256 sealed/
+          total=0
+          for i in $(seq -w 0 19); do
+            d="leaves/leaf-$i"
+            (cd "$d" && sha256sum -c CHECKSUMS)
+            hash=$(awk -F'|' -v k="$i" '$1==k {print $2}' source/SHARDS.hbp)
+            test "$(gzip -dc "$d/reconstructed.gz" | wc -c)" -eq 500000000
+            test "$(gzip -dc "$d/reconstructed.gz" | sha256sum | cut -d' ' -f1)" = "$hash"
+            test "$(grep -c '^SHARD_ARM|' "$d/RESULT.hbp")" -eq 8
+            bytes=$(wc -c < "$d/selected.fnl")
+            offset=$((10#$i*500000000))
+            grep -E "^SHARD_PASS\|cell=$i\|offset=$offset\|source_bytes=500000000\|sha256=$hash\|winner=[a-z_]+\|archive_bytes=$bytes\|restore=EXACT$" "$d/RESULT.hbp" >> sealed/RESULTS.hbp
+            min=$(grep '^SHARD_ARM|' "$d/RESULT.hbp" | cut -d'|' -f4 | cut -d= -f2 | sort -n | head -1)
+            test "$bytes" -eq "$min"
+            grep '^SHARD_ARM|' "$d/RESULT.hbp" >> sealed/ARMS.hbp
+            cat "$d/HEAD" >> sealed/HEADS
+            total=$((total+bytes))
+          done
+          test "$(sort -u sealed/HEADS | wc -l)" -eq 1
+          restored=$(for i in $(seq -w 0 19); do gzip -dc "leaves/leaf-$i/reconstructed.gz"; done | sha256sum | cut -d' ' -f1)
+          test "$restored" = "$(cat source/FULL.sha256)"
+          # Fixed archive ordering manifest: one 8-byte length per selected FNL1 frame plus 8-byte count.
+          paid=$((total+168))
+          echo "GITRAM_ENWIK10_PASS|leaves=20|bytes=10000000000|sha256=$restored|selected_frame_bytes=$total|ordered_manifest_bytes=168|paid_bytes=$paid|bpc_exact=$((8*paid))/10000000000|scope=SHARDED|restore=EXACT" | tee sealed/VERDICT.hbp
+          (cd sealed && sha256sum *.hbp HEADS FULL.sha256 > SHA256SUMS)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: enwik10-gitram-sealed
+          path: sealed/
+          if-no-files-found: error
