@@ -55,8 +55,10 @@ def g3_order(tail,s,signed):
         "selected_mask":masks[chosen],"score_sha256":sha(raw.encode()),
         "input_sha256":sha(req.encode())})
     return tail[chosen]
-def select(arm,eligible,s,exp):
-    require(len(eligible)>=4)
+def select(arm,eligible,s,exp,budget):
+    require(0<=budget<=4 and budget<=len(eligible))
+    # At saturation, do not invent candidates or change the eligibility rule.
+    if budget<4:return eligible[:budget]
     if arm=="frequency":return eligible[:4]
     tail=eligible[3:]
     if arm=="quant_anchor":choice=quant_order(tail,exp)[0][0]
@@ -64,7 +66,7 @@ def select(arm,eligible,s,exp):
     elif arm=="g3_signed":choice=g3_order(tail,s,True)
     else:raise ValueError(arm)
     return eligible[:3]+[choice]
-def step(root,g,s,cal,raw,arm):
+def pool(root,g,s,cal):
     first,second,exp=split_bank(s["bank"],g);seen=set(exp)
     rows,h=discovery(root,g,s["bank"],cal)
     eligible=[]
@@ -73,8 +75,11 @@ def step(root,g,s,cal,raw,arm):
         p=(a,b)
         if n>=8 and max(p)>=1024 and p not in s["tried"] and p not in second and exp[a]+exp[b] not in seen and len(exp[a])+len(exp[b])<=160:
             eligible.append((p,n))
-    chosen=select(arm,eligible,s,exp)
-    require(len(chosen)==4 and len({p for p,n in chosen})==4)
+    return first,second,exp,eligible,h
+def step(root,g,s,cal,raw,arm,budget,p):
+    first,second,exp,eligible,h=p
+    chosen=select(arm,eligible,s,exp,budget)
+    require(len(chosen)==budget and len({p for p,n in chosen})==budget)
     before,bh=measure(root,s["bank"],raw)
     trials=[]
     for p,n in chosen:
@@ -87,9 +92,16 @@ def step(root,g,s,cal,raw,arm):
     s["round"]+=1
     b=seal(s,g);require(open_state(b,g)==s)
     return {"prior_cost":before,"prior_archive_sha256":bh,"calibration_sha256":sha(cal),
-      "source_sha256":sha(raw),"discovery_sha256":h,"eligible_count":len(eligible),
+      "source_sha256":sha(raw),"discovery_sha256":h,"eligible_count":len(eligible),"matched_budget":budget,
       "trials":trials,"winner":winner,"state_sha256":sha(b),"state_bytes":len(b)}
+def selftest():
+    for n in range(4):
+        eligible=[((1024,i),8) for i in range(n)]
+        for a in ARMS:require(select(a,eligible,{},[],n)==eligible)
+    for a in ARMS:require(select(a,[((1024,i),8) for i in range(6)],{},[],0)==[])
+    print("SATURATION_SELFTEST|cases=20|status=PASS")
 def run():
+    selftest()
     source=pathlib.Path("previous");c=json.loads((source/"CAPSULE.json").read_text())
     require(c["generation"]==3)
     items=read_tar(source/"CAPSULE.tar",c["sha256"],c["members"])
@@ -97,7 +109,7 @@ def run():
     data=read_tar(ip/"INPUT.tar",i["sha256"],i["members"])
     require(set(data)=={f"{d}-{j}.bin" for d in DOMAINS for j in range(4)})
     g=items["glyph.bin"];out=pathlib.Path("result");out.mkdir(exist_ok=True)
-    results={};exact=0;restarts=0
+    results={};exact=0;restarts=0;trials_total=0;budgets=[]
     with tempfile.TemporaryDirectory() as t:
         root=pathlib.Path(t);(root/"glyph.bin").write_bytes(g)
         exe=root/"ix-compose";exe.write_bytes(items["ix-compose"]);exe.chmod(0o700);os.link(exe,root/"ix")
@@ -107,9 +119,12 @@ def run():
             states={a:open_state(initial,g) for a in ARMS};rounds=[]
             for j in (1,2):
                 cal,learn=data[f"{d}-{j-1}.bin"],data[f"{d}-{j}.bin"]
+                pools={a:pool(root,g,states[a],cal) for a in ARMS}
+                budget=min(4,*(len(p[3]) for p in pools.values()))
+                budgets.append({"domain":d,"round":j,"budget":budget,"eligible":{a:len(p[3]) for a,p in pools.items()}})
                 r={}
                 for a in ARMS:
-                    s=states[a];r[a]=step(root,g,s,cal,learn,a);exact+=5
+                    s=states[a];r[a]=step(root,g,s,cal,learn,a,budget,pools[a]);exact+=1+budget;trials_total+=budget
                     states[a]=open_state(seal(s,g),g);restarts+=1
                 rounds.append(r)
             hold=data[f"{d}-3.bin"];fixed,h=measure(root,seed["bank"],hold);exact+=1
@@ -123,9 +138,11 @@ def run():
                     "new_definitions":len(second)-len(oldsecond),"state_sha256":sha(b),"state_bytes":len(b)}
             results[d]={"rounds":rounds,"final":final,"frozen_holdout_cost":fixed,"frozen_holdout_sha256":h,
                         "holdout_sha256":sha(hold)}
-    require(exact==135 and restarts==24 and len(G3)==12 and len(QUANT)==6)
+    full=sum(b['budget']==4 for b in budgets)
+    require(exact==39+trials_total and restarts==24 and len(G3)==2*full and len(QUANT)==full)
+    require(trials_total==4*sum(b['budget'] for b in budgets))
     r={"scope":"SIGNED_G3_JL_MASK_ABLATION_VS_QUANT8_AND_FREQUENCY",
-      "domains":results,"exact_codec_replays":exact,"candidate_trials":96,"restart_checks":restarts,
+      "domains":results,"exact_codec_replays":exact,"candidate_trials":trials_total,"round_budgets":budgets,"full_budget_rounds":full,"saturated_rounds":sum(b["budget"]<4 for b in budgets),"zero_candidate_rounds":sum(b["budget"]==0 for b in budgets),"restart_checks":restarts,
       "equal_candidate_budgets":True,"initial_capsule_sha256":c["sha256"],"input_sha256":i["sha256"],
       "total_holdout_gains":{a:sum(v["final"][a]["holdout_gain"] for v in results.values()) for a in ARMS},
       "historical_training_bytes":0,"promotion":"NONE_AUTOMATIC","synthetic_code_table":True,
