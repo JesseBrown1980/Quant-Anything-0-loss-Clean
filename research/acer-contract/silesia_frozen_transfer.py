@@ -45,20 +45,24 @@ def freeze():
 def samples():
     out=pathlib.Path("samples");out.mkdir()
     rows=[];data={}
-    with zipfile.ZipFile("silesia.zip") as z:
-        names={pathlib.PurePosixPath(x.filename).name:x for x in z.infolist() if not x.is_dir()}
-        require(set(CORPUS)<=set(names))
-        for name,(size,md5) in CORPUS.items():
-            f=names[name];require(f.file_size==size)
-            b=z.read(f);require(len(b)==size and hashlib.md5(b).hexdigest()==md5)
-            for j,offset in enumerate((0,size//2)):
-                k=f"{name}-{j}.bin";v=b[offset:offset+N];require(len(v)==N)
-                data[k]=v;rows.append({"name":k,"file":name,"offset":offset,"source_bytes":size,
-                  "source_md5":md5,"source_sha256":sha(b),"sample_sha256":sha(v)})
+    archives={}
+    for name,(size,md5) in CORPUS.items():
+        path=pathlib.Path("corpus")/(name+".zip")
+        archives[name]=sha(path.read_bytes())
+        with zipfile.ZipFile(path) as z:
+            files=[x for x in z.infolist() if not x.is_dir()]
+            matches=[x for x in files if pathlib.PurePosixPath(x.filename).name==name]
+            require(len(matches)==1 and matches[0].file_size==size)
+            b=z.read(matches[0])
+        require(len(b)==size and hashlib.md5(b).hexdigest()==md5)
+        for j,offset in enumerate((0,size//2)):
+            k=f"{name}-{j}.bin";v=b[offset:offset+N];require(len(v)==N)
+            data[k]=v;rows.append({"name":k,"file":name,"offset":offset,"source_bytes":size,
+              "source_md5":md5,"source_sha256":sha(b),"sample_sha256":sha(v)})
     require(len(data)==24 and len({sha(b) for b in data.values()})==24)
     tarwrite(out/"SAMPLES.tar",data)
     dump(out/"SAMPLES.json",{"sha256":sha((out/"SAMPLES.tar").read_bytes()),"members":{k:sha(v) for k,v in data.items()},
-       "rows":rows,"source":"https://www.mattmahoney.net/dc/silesia.html","source_zip_sha256":sha(pathlib.Path("silesia.zip").read_bytes())})
+       "rows":rows,"source":"https://github.com/MiloszKrajewski/SilesiaCorpus","source_archive_sha256":archives,"published_digest_reference":"https://mattmahoney.net/dc/silesia.html"})
 def encode():
     f=pathlib.Path("frozen");p=json.loads((f/"BANKS.json").read_text())
     items=read_tar(f/"BANKS.tar",p["sha256"],p["members"])
@@ -87,7 +91,7 @@ def encode():
               "archive_bytes":sum(r["archive_bytes"] for r in rows),"bank_bytes":manifest["bank_bytes"],
               "manifest_bytes":len(members["MANIFEST.json"])}
     dump(out/"BUILD.json",{"arms":report,"bank_capsule_sha256":p["sha256"],"sample_capsule_sha256":q["sha256"],
-      "samples":q["rows"],"source_zip_sha256":q["source_zip_sha256"],"source":"Silesia","raw_bytes_per_arm":24*N,
+      "samples":q["rows"],"source_archive_sha256":q["source_archive_sha256"],"source":"Silesia","raw_bytes_per_arm":24*N,
       "source_files":12,"no_learning":True,"sample_policy":"prefix and midpoint, 1MB each"})
 def play():
     p=pathlib.Path("packages");build=json.loads((p/"BUILD.json").read_text())
