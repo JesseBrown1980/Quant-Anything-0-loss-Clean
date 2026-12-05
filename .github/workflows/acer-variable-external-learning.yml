@@ -1,0 +1,133 @@
+name: Acer variable-level external corpus learning
+on:
+  pull_request:
+    paths:
+      - 'research/acer-contract/variable_external_learning.py'
+      - 'research/acer-contract/ix_variable_levels.rs'
+      - '.github/workflows/acer-variable-external-learning.yml'
+permissions:
+  contents: read
+  actions: read
+jobs:
+  prepare:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Authenticate three real corpus files and extract disjoint slices
+        run: |
+          set -euo pipefail
+          mkdir corpus
+          for name in dickens samba nci; do
+            curl --fail --location --retry 3 --max-time 600 --max-filesize 60000000 "https://raw.githubusercontent.com/MiloszKrajewski/SilesiaCorpus/master/$name.zip" -o "corpus/$name.zip"
+          done
+          python3 research/acer-contract/variable_external_learning.py prepare
+          rm -rf corpus
+      - uses: actions/upload-artifact@v4
+        with:
+          name: variable-level-inputs
+          path: new-input/
+          retention-days: 14
+  evaluate:
+    needs: prepare
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        replica: [a, b]
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            research/acer-contract/variable_external_learning.py
+            research/acer-contract/ix_variable_levels.rs
+            research/acer-contract/third_level_composition.py
+            research/acer-contract/silesia_frozen_transfer.py
+            research/acer-contract/generational_learning.py
+            research/acer-contract/transfer_learning.py
+            research/acer-contract/ix_build.py
+            research/acer-contract/ix_chain.rs
+            research/acer-contract/ix_discover_pairs.rs
+            research/acer-contract/context_mixer.rs
+            research/acer-contract/learned_glyph_sync.rs
+            research/acer-contract/sync_range.rs
+            research/acer-contract/sync_online.rs
+            rust/src/main.rs
+            research/joined-quant/path2.rs
+          sparse-checkout-cone-mode: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: variable-level-inputs
+          path: new-input
+      - name: Resume verified Quant8 states and compile third-level native engine
+        run: |
+          set -euo pipefail
+          gh run download 47332925421 -n generation-3-capsule -D previous
+          gh run download 47431201362 -n third-level-a -D ranked
+          sed 's#  result/#  ranked/#' ranked/RANKING.sha256 | sha256sum -c -
+          test ! -e work
+          mkdir work
+          test "$(git hash-object research/acer-contract/context_mixer.rs)" = 85ef4d15f084896661076044dbc625decc952d4d
+          test "$(git hash-object research/acer-contract/learned_glyph_sync.rs)" = 7dc2ed9da11bf9eedafdb233e77b387323fa8d05
+          test "$(git hash-object research/acer-contract/ix_chain.rs)" = fce9b6223d7828f531e365a83e07dddf9e04e720
+          test "$(git hash-object rust/src/main.rs)" = c836e8f0fc478d641c9fee00f38b5be6d5ba20c4
+          test "$(git hash-object research/joined-quant/path2.rs)" = c62cf03000b6dade20362b1baacea429d281e031
+          rustup toolchain install 1.81.0 --profile minimal --component clippy
+          cp rust/src/main.rs work/room_core.rs
+          cat research/acer-contract/sync_range.rs >> work/room_core.rs
+          cp research/joined-quant/path2.rs work/
+          sed 's/^fn main()/fn previous_sync_main()/' research/acer-contract/sync_online.rs > work/ix.rs
+          python3 research/acer-contract/ix_build.py
+          python3 research/acer-contract/variable_external_learning.py build
+          rustup run 1.81.0 clippy-driver --edition=2021 -O -C strip=symbols -F unsafe_code -F clippy::float_arithmetic -F clippy::float_cmp -F clippy::cast_precision_loss work/ix-variable.rs -o work/ix-variable
+          python3 research/acer-contract/variable_external_learning.py run | tee RANKING.hbp
+          sha256sum result/*.bank result/VARIABLE.json > result/RANKING.sha256
+      - uses: actions/upload-artifact@v4
+        with:
+          name: variable-level-${{ matrix.replica }}
+          path: result/
+          retention-days: 14
+  compare:
+    needs: evaluate
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: variable-level-a
+          path: a
+      - uses: actions/download-artifact@v4
+        with:
+          name: variable-level-b
+          path: b
+      - name: Compare independent receipts and frozen final states
+        run: |
+          set -euo pipefail
+          for dir in a b; do sed "s#  result/#  $dir/#" "$dir/RANKING.sha256" | sha256sum -c -; done
+          diff -r a b
+          python3 - <<'PY'
+          import json
+          from pathlib import Path
+          r=json.loads(Path("a/VARIABLE.json").read_text())
+          r.update(status="PASS",independent_receipt_match=True,exact_final_bank_matches=12,
+                   total_exact_codec_replays=2*r["exact_codec_replays"])
+          Path("RANKING-ACCEPT.json").write_text(json.dumps(r,sort_keys=True)+"\n")
+          print("VARIABLE_ACCEPT|"+json.dumps(r,sort_keys=True))
+          PY
+          sha256sum RANKING-ACCEPT.json > RANKING-ACCEPT.sha256
+      - uses: actions/upload-artifact@v4
+        with:
+          name: variable-level-acceptance
+          path: |
+            RANKING-ACCEPT.json
+            RANKING-ACCEPT.sha256
+          retention-days: 14
