@@ -1,0 +1,60 @@
+name: Acer reversible dormant predictor allocation
+on:
+  pull_request:
+    paths:
+      - 'research/acer-contract/ix_dormant_transaction.rs'
+      - '.github/workflows/acer-reversible-dormant.yml'
+permissions:
+  contents: read
+jobs:
+  allocation-rollback:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Build pinned original integer predictor and transaction test
+        run: |
+          set -euo pipefail
+          mkdir work
+          test "$(git hash-object research/acer-contract/context_mixer.rs)" = 85ef4d15f084896661076044dbc625decc952d4d
+          test "$(git hash-object research/acer-contract/learned_glyph_sync.rs)" = 7dc2ed9da11bf9eedafdb233e77b387323fa8d05
+          test "$(git hash-object research/acer-contract/ix_chain.rs)" = fce9b6223d7828f531e365a83e07dddf9e04e720
+          test "$(git hash-object rust/src/main.rs)" = c836e8f0fc478d641c9fee00f38b5be6d5ba20c4
+          test "$(git hash-object research/joined-quant/path2.rs)" = c62cf03000b6dade20362b1baacea429d281e031
+          rustup toolchain install 1.81.0 --profile minimal --component clippy
+          cp rust/src/main.rs work/room_core.rs
+          cat research/acer-contract/sync_range.rs >> work/room_core.rs
+          cp research/joined-quant/path2.rs work/
+          sed 's/^fn main()/fn previous_sync_main()/' research/acer-contract/sync_online.rs > work/ix.rs
+          python3 research/acer-contract/ix_build.py
+          python3 research/acer-contract/dormant_pages.py build
+          python3 - <<'PY'
+          from pathlib import Path
+          root=Path("research/acer-contract")
+          s=Path("work/ix-dormant.rs").read_text()
+          j=(root/"ix_bitmap_probe.rs").read_text().split("fn ix_bitmap_trial(",1)[0]
+          tx=(root/"ix_dormant_transaction.rs").read_text()
+          marker="fn ix_run(enc:bool,"
+          assert s.count(marker)==1
+          s=s.replace(marker,j+"\n"+tx+"\n"+marker,1)
+          marker='  "wide-selftest" if a.len()==3=>'
+          assert s.count(marker)==1
+          s=s.replace(marker,'  "dormant-tx-test" if a.len()==3=>dormant_tx_selftest(),\n'+marker,1)
+          Path("work/ix-dormant-tx.rs").write_text(s)
+          PY
+          rustup run 1.81.0 clippy-driver --edition=2021 -O -C strip=symbols -F unsafe_code -F clippy::float_arithmetic -F clippy::float_cmp -F clippy::cast_precision_loss work/ix-dormant-tx.rs -o work/ix-dormant-tx
+      - name: Verify exact payload and allocation rollback
+        run: |
+          set -euo pipefail
+          work/ix-dormant-tx dormant-tx-test unused | tee DORMANT-TX.hbp
+          grep -Fx 'DORMANT_TX_ACCEPT|trials=56|activation_rollbacks=5|commit_replays=2|status=PASS' DORMANT-TX.hbp
+          sha256sum DORMANT-TX.hbp work/ix-dormant-tx > DORMANT-TX.sha256
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dormant-transaction-acceptance
+          path: |
+            DORMANT-TX.hbp
+            DORMANT-TX.sha256
+          retention-days: 14
