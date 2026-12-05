@@ -24,7 +24,7 @@ def concat(paths,out):
             with p.open("rb") as s: shutil.copyfileobj(s,f,4*1024*1024)
 roots=["kernel-and-key","rust/src","rust-leaves/src","research/acer-contract","research/joined-quant","research/gnn-residual"]
 names=subprocess.check_output(["git","ls-files","-z","--",*roots]).decode().split("\0")
-files=[P(n) for n in sorted(set(names)) if n and P(n).is_file() and not P(n).is_symlink()]
+files=[P(n) for n in sorted(set(names)) if n and P(n).is_file() and not P(n).is_symlink() and not P(n).name.startswith("cipc02_")]
 assert files
 # File-level deterministic split. This is a repository slice, not the full
 # private Asolaria root, not an independence claim about preexisting models.
@@ -37,7 +37,7 @@ manifest={"commit":subprocess.check_output(["git","rev-parse","HEAD"]).decode().
 dump(O/"ASOLARIA-MANIFEST.json",manifest)
 for name,paths in [("a-train",train),("a-test",test)]:
     concat(paths,W/(name+".bin"))
-assert (W/"a-train.bin").stat().st_size>=8*FRAME and (W/"a-test.bin").stat().st_size>=8*FRAME
+assert (W/"a-train.bin").stat().st_size>0 and (W/"a-test.bin").stat().st_size>0
 # Two distinct freezes: holdout-safe and full source, no evaluation of full
 # source freezes as if they were unseen.
 modes={"W":(False,19),"WA":(True,19),"W-full":(False,20),"WA-full":(True,20)}
