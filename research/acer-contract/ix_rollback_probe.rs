@@ -1,6 +1,7 @@
 // First-write undo journal for the accepted IxLearner.
 // Prior and immutable dimensions are never modified by put().
 fn ix_rollback_trial(state:&mut IxLearner,ids:&[usize])->io::Result<(Vec<u8>,usize,usize,usize)>{
+ if ids.iter().any(|&x|x>=2048){return Err(bad());}
  let before=state.hash();
  let saved=(state.prev2,state.base.prev,state.symbols,state.base.symbols,state.hits,state.misses,state.evictions);
  let mut probabilities:HashMap<usize,(u16,u16)>=HashMap::new();
@@ -8,7 +9,6 @@ fn ix_rollback_trial(state:&mut IxLearner,ids:&[usize])->io::Result<(Vec<u8>,usi
  let mut gates:HashMap<usize,u16>=HashMap::new();
  let mut e=OnlineEnc::new();
  for &x in ids{
-  if x>=2048{return Err(bad());}
   let mut node=1usize;
   for depth in 0..11{
    let i=state.base.prev*state.base.n+node;
@@ -43,6 +43,7 @@ fn ix_rollback_selftest()->io::Result<()>{
  let mut warm=OnlineEnc::new();
  for j in 0..8192usize{state.put((j*7919+j/17)%1080,&mut warm);}
  let before=state.hash();
+ if ix_rollback_trial(&mut state,&[0,2048]).is_ok()||state.hash()!=before{return Err(bad());}
  for n in [0usize,1,27,243,2187,19683]{
   let ids=(0..n).map(|j|(j*31337+j/9+1024)%1080).collect::<Vec<_>>();
   let mut reference=state.clone();let mut e=OnlineEnc::new();
