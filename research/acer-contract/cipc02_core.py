@@ -9,7 +9,11 @@ W=P("cipc-work"); W.mkdir()
 O=P("cipc-result"); O.mkdir()
 B=P("rust/target/release/asolaria_codex").resolve()
 RUN="46547067299"
-PIN="14a033c63a5d03eecdc205e8f7875ece7985a4d278877b0214980d5b3d675f52"
+SOURCE=json.loads(P(__file__).with_name("cipc02_wiki10_manifest.json").read_text())
+PIN=SOURCE["source_sha256"]
+assert SOURCE["source_run"]==int(RUN) and SOURCE["source_bytes"]==10000000000
+assert PIN!=SOURCE["historical_sha256"] and not SOURCE["historical_match"]
+assert len(SOURCE["parts"])==20
 FRAME=65520
 def sha(p):
     with open(p,"rb") as f: return hashlib.file_digest(f,"sha256").hexdigest()
@@ -52,6 +56,9 @@ try:
         part=f"part-{i:02}"; root=W/"input"; root.mkdir()
         call("gh","run","download",RUN,"-n","wiki10-quant-"+part,"-D",root)
         row=fields((root/"RESULT.hbp").read_text())
+        pinned=SOURCE["parts"][i]
+        assert pinned["part"]==f"{i:02}" and pinned["restore"]=="EXACT"
+        assert all(row[k]==pinned[k] for k in ("raw_sha256","rooms_sha256","stubs_sha256"))
         assert sha(root/"rooms.bin")==row["rooms_sha256"] and sha(root/"stubs.bin")==row["stubs_sha256"]
         raw=W/"wiki-part.bin"
         result=call(B,"unpack",W/"prior.key",2,root/"rooms.bin",raw,capture_output=True,text=True)
@@ -77,6 +84,7 @@ try:
         if i==19: raw.rename(W/"w-test.bin")
         else: raw.unlink()
         print("CIPC_INPUT|"+json.dumps(receipts[-1],sort_keys=True),flush=True)
+    print("CIPC_SOURCE_CHECK|expected="+PIN+"|actual="+fullhash.hexdigest(),flush=True)
     assert fullhash.hexdigest()==PIN
     for name,(p,log) in procs.items():
         assert p.wait()==0;log.close()
@@ -118,6 +126,6 @@ for domain in ("w","a","wa"):
     d={r["stack"]:r["package_bytes"] for r in rows if r["domain"]==domain}
     gains[domain]=min(d["W"],d["A"])-d["WA"]
 dump(O/"CIPC-CORE.json",{"scope":"ORIGINAL_MASTER_KEY_ONLY","wiki_full_sha256":fullhash.hexdigest(),"wiki_full_bytes":10000000000,
-     "wiki_holdout_part":19,"wiki_train_bytes":9500000000,"source_parts":receipts,
+     "wiki_source_run":int(RUN),"historical_sha256":SOURCE["historical_sha256"],"historical_match":False,"wiki_holdout_part":19,"wiki_train_bytes":9500000000,"source_parts":receipts,
      "asolaria_scope":"HASH_PINNED_48_GGUF_CORPUS","full_freezes_not_holdout_tested":True,"package_excludes_transport_container_overhead":True,
      "rows":rows,"joint_gain_bytes":gains,"status":"PASS"})
