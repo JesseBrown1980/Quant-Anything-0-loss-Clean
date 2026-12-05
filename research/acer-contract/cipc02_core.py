@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """CIPC-02 phase 1: full-volume original Asolaria master-key learning.
 This is not the full live GNN/FNN/Quant stack. Train/test split and whole-source
-freezes are separate. Only authenticated Wiki10 rooms and tracked local slices.
+freezes are separate. Only authenticated Wiki10 rooms and the published GGUF bodies.
 """
 import hashlib, json, os, pathlib, shutil, subprocess, time
 P=pathlib.Path
@@ -22,22 +22,13 @@ def concat(paths,out):
     with out.open("wb") as f:
         for p in paths:
             with p.open("rb") as s: shutil.copyfileobj(s,f,4*1024*1024)
-roots=["kernel-and-key","rust/src","rust-leaves/src","research/acer-contract","research/joined-quant","research/gnn-residual"]
-names=subprocess.check_output(["git","ls-files","-z","--",*roots]).decode().split("\0")
-files=[P(n) for n in sorted(set(names)) if n and P(n).is_file() and not P(n).is_symlink() and not P(n).name.startswith("cipc02_")]
-assert files
-# File-level deterministic split. This is a repository slice, not the full
-# private Asolaria root, not an independence claim about preexisting models.
-test=[p for p in files if int(hashlib.sha256(str(p).encode()).hexdigest(),16)%5==0]
-train=[p for p in files if p not in test]
-assert train and test
-manifest={"commit":subprocess.check_output(["git","rev-parse","HEAD"]).decode().strip(),
-          "scope":"LOCAL_ASOLARIA_REPOSITORY_SLICE_NOT_FULL_SYSTEM",
-          "files":[{"path":str(p),"bytes":p.stat().st_size,"sha256":sha(p),"split":"test" if p in test else "train"} for p in files]}
-dump(O/"ASOLARIA-MANIFEST.json",manifest)
-for name,paths in [("a-train",train),("a-test",test)]:
-    concat(paths,W/(name+".bin"))
-assert (W/"a-train.bin").stat().st_size>0 and (W/"a-test.bin").stat().st_size>0
+# The frozen corpus is a lossless byte concatenation, not a claim of
+# executable GGUF model merging. A manifest preserves every source boundary.
+from cipc02_gguf_corpus import prepare
+prepare(W,O)
+train=[W/"a-train.bin"]
+test=[W/"a-test.bin"]
+files=[W/"a-all.bin"]
 # Two distinct freezes: holdout-safe and full source, no evaluation of full
 # source freezes as if they were unseen.
 modes={"W":(False,19),"WA":(True,19),"W-full":(False,20),"WA-full":(True,20)}
@@ -93,8 +84,9 @@ finally:
     for p,log in procs.values():
         if p.poll() is None: p.kill();p.wait()
         if not log.closed: log.close()
-for name,source in [("a-train-sample","a-train"),("a-test-sample","a-test")]:
-    with (W/(source+".bin")).open("rb") as f: (W/(name+".bin")).write_bytes(f.read(8*FRAME))
+# Stratified GGUF samples already prepared from the source manifest.
+assert (W/"a-train-sample.bin").stat().st_size==8*FRAME
+assert (W/"a-test-sample.bin").stat().st_size==8*FRAME
 for name in ("w-train-sample","w-test-sample","a-train-sample","a-test-sample"):
     shutil.copyfile(W/(name+".bin"),O/(name+".bin"))
 for name in ("W","A","WA","W-full","A-full","WA-full"):
@@ -127,5 +119,5 @@ for domain in ("w","a","wa"):
     gains[domain]=min(d["W"],d["A"])-d["WA"]
 dump(O/"CIPC-CORE.json",{"scope":"ORIGINAL_MASTER_KEY_ONLY","wiki_full_sha256":fullhash.hexdigest(),"wiki_full_bytes":10000000000,
      "wiki_holdout_part":19,"wiki_train_bytes":9500000000,"source_parts":receipts,
-     "full_freezes_not_holdout_tested":True,"package_excludes_transport_container_overhead":True,
+     "asolaria_scope":"HASH_PINNED_48_GGUF_CORPUS","full_freezes_not_holdout_tested":True,"package_excludes_transport_container_overhead":True,
      "rows":rows,"joint_gain_bytes":gains,"status":"PASS"})

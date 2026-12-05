@@ -1,8 +1,9 @@
-name: CIPC02 Wiki10 Asolaria cross-training
+name: CIPC02 Wiki10 frozen GGUF constellation tournament
 on:
   pull_request:
     paths:
       - 'research/acer-contract/cipc02_*.py'
+      - 'research/acer-contract/cipc02_gguf_manifest.json'
       - '.github/workflows/cipc02-cross-training.yml'
   workflow_dispatch:
 permissions:
@@ -30,6 +31,19 @@ jobs:
           set -euo pipefail
           python3 research/acer-contract/cipc02_core.py
           (cd cipc-result && sha256sum * > SHA256SUMS)
+      - name: Seal combined constellation body
+        run: |
+          set -euo pipefail
+          mkdir constellation
+          mv cipc-work/a-all.bin constellation/ASOLARIA-CONSTELLATION.bin
+          cp cipc-result/ASOLARIA-MANIFEST.json constellation/
+          (cd constellation && sha256sum ASOLARIA-CONSTELLATION.bin ASOLARIA-MANIFEST.json > SHA256SUMS)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: cipc02-constellation-body
+          path: constellation/
+          compression-level: 0
+          retention-days: 14
       - uses: actions/upload-artifact@v4
         with:
           name: cipc02-core
