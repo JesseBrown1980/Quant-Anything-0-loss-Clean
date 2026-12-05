@@ -122,12 +122,13 @@ jobs:
           test ! -e work
           sha256sum -c packages/PACKAGES.sha256
           python3 research/acer-contract/selective_shared_activation.py play | tee SELECTIVE-ACCEPT.hbp
-          sha256sum RECURSIVE-CONT-ACCEPT.json RECURSIVE-CONT-ACCEPT.hbp > RECURSIVE-CONT-ACCEPT.sha256
+          sha256sum SELECTIVE-ACCEPT.json SELECTIVE-ACCEPT.hbp PLAY-TIMING.json > SELECTIVE-ACCEPT.sha256
       - uses: actions/upload-artifact@v4
         with:
           name: selective-shared-acceptance
           path: |
-            RECURSIVE-CONT-ACCEPT.json
-            RECURSIVE-CONT-ACCEPT.hbp
-            RECURSIVE-CONT-ACCEPT.sha256
+            SELECTIVE-ACCEPT.json
+            SELECTIVE-ACCEPT.hbp
+            SELECTIVE-ACCEPT.sha256
+            PLAY-TIMING.json
           retention-days: 14
