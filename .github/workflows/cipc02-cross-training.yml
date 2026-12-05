@@ -1,9 +1,10 @@
-name: CIPC02 Wiki10 frozen GGUF constellation tournament
+name: CIPC02 authenticated December 1 Wiki10 constellation tournament
 on:
   pull_request:
     paths:
       - 'research/acer-contract/cipc02_*.py'
       - 'research/acer-contract/cipc02_gguf_manifest.json'
+      - 'research/acer-contract/cipc02_wiki10_manifest.json'
       - '.github/workflows/cipc02-cross-training.yml'
   workflow_dispatch:
 permissions:
