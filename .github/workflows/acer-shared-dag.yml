@@ -1,0 +1,78 @@
+name: Acer exact shared glyph DAG
+on:
+  pull_request:
+    paths:
+      - 'research/acer-contract/ix_shared_dag.rs'
+      - '.github/workflows/acer-shared-dag.yml'
+permissions:
+  contents: read
+  actions: read
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        replica: [a, b]
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Authenticate accepted recursive catalog artifacts
+        run: |
+          set -euo pipefail
+          gh run download 47508541816 -n recursive-continuous-banks -D frozen
+          cd frozen
+          jq -r '.sha256 + "  BANKS.tar"' BANKS.json | sha256sum -c -
+          mkdir banks
+          tar -xf BANKS.tar -C banks
+          cd banks
+          jq -r '.members | to_entries[] | .value + "  " + .key' ../BANKS.json | sha256sum -c -
+          cat <<'PINS' | sha256sum -c -
+          b8a8fcac018e3fb1c74843086db4524b637c1e0097fbfc0dac2c11c8f9c5235e  bank-00.bin
+          0611921df4b2bdea68f33cb836fc5eacef8be50c51a2e4da877cfabbd4896ee7  bank-01.bin
+          ac4cc9d33ff13d22842bed810046b3dac86a5a4ad5fba6adb17824845b507527  bank-02.bin
+          2df0d9d66759fa057afe03f2455ce207664b138e8c1b9619b37b4a3837ae477f  bank-03.bin
+          6baf08c472e8e7c1234d00156b725d30beb5237fb970488c3d145ed63df58744  bank-04.bin
+          cc07583592deec61de9308ddd33357e6684e837a631b8cb75c53c5731a8c4882  bank-05.bin
+          d19ed5cf398a58ab20fe465fa4a78cfef037c5fb90f5aa58781f5d9c9c1995f4  bank-06.bin
+          PINS
+          sha256sum glyph.bin | cut -d ' ' -f1 | xxd -r -p > glyph.hash
+      - name: Exact independent direct versus shared expansion
+        run: |
+          set -euo pipefail
+          rustup toolchain install 1.81.0 --profile minimal --component clippy
+          rustup run 1.81.0 clippy-driver --edition=2021 -O -F unsafe_code -F clippy::float_arithmetic -F clippy::float_cmp research/acer-contract/ix_shared_dag.rs -o shared-dag
+          mkdir result
+          ./shared-dag frozen/banks/glyph.bin frozen/banks/glyph.hash result/catalog frozen/banks/bank-0*.bin | tee result/SHARED.hbp
+          test "$(grep -c '^SHARED_DAG|' result/SHARED.hbp)" -eq 5
+          sha256sum result/catalog-*.bin result/SHARED.hbp > result/SHARED.sha256
+          cp frozen/banks/bank-01.bin bad.bank
+          truncate -s -1 bad.bank
+          if ./shared-dag frozen/banks/glyph.bin frozen/banks/glyph.hash bad frozen/banks/bank-00.bin bad.bank frozen/banks/bank-0{2,3,4,5,6}.bin; then exit 1; fi
+      - uses: actions/upload-artifact@v4
+        with:
+          name: shared-dag-${{ matrix.replica }}
+          path: result/
+          retention-days: 14
+  compare:
+    needs: verify
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: shared-dag-a
+          path: a
+      - uses: actions/download-artifact@v4
+        with:
+          name: shared-dag-b
+          path: b
+      - run: |
+          set -euo pipefail
+          for d in a b; do sed "s#  result/#  $d/#" "$d/SHARED.sha256" | sha256sum -c -; done
+          diff -r a b
+          cat a/SHARED.hbp
+          echo 'SHARED_DAG_ACCEPT|replicas=2|scale_matches=5|output_matches=5|status=PASS'
