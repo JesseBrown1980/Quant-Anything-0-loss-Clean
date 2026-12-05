@@ -1,0 +1,129 @@
+name: CIPC02 segmented constellation export for Drive
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/cipc02-drive-export.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  segment-export:
+    runs-on: ubuntu-24.04
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - name: Fetch authenticated constellation and split into transport-sized pieces
+        run: |
+          set -euo pipefail
+          gh run download 47553340221 -n cipc02-constellation-body -D accepted
+          (cd accepted && sha256sum -c SHA256SUMS)
+          test "$(stat -c%s accepted/ASOLARIA-CONSTELLATION.bin)" = 1037169360
+          mkdir drive-export
+          split -b 80M -d -a 2 accepted/ASOLARIA-CONSTELLATION.bin drive-export/ASOLARIA-CONSTELLATION.bin.segment-
+          test "$(find drive-export -name '*.segment-*' | wc -l)" = 13
+          test "$(cat drive-export/ASOLARIA-CONSTELLATION.bin.segment-* | sha256sum | cut -d' ' -f1)" = "$(sha256sum accepted/ASOLARIA-CONSTELLATION.bin | cut -d' ' -f1)"
+          cp accepted/ASOLARIA-MANIFEST.json accepted/SHA256SUMS drive-export/
+          (cd drive-export && sha256sum ASOLARIA-CONSTELLATION.bin.segment-* ASOLARIA-MANIFEST.json > SEGMENTS.sha256)
+          echo 'CIPC02_DRIVE_EXPORT|segments=13|bytes=1037169360|reassembled=EXACT|status=PASS'
+      - uses: actions/upload-artifact@v4
+        with:
+          name: cipc02-drive-constellation-00
+          path: drive-export/ASOLARIA-CONSTELLATION.bin.segment-00
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 14
+      - uses: actions/upload-artifact@v4
+        with:
+          name: cipc02-drive-constellation-01
+          path: drive-export/ASOLARIA-CONSTELLATION.bin.segment-01
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 14
+      - uses: actions/upload-artifact@v4
+        with:
+          name: cipc02-drive-constellation-02
+          path: drive-export/ASOLARIA-CONSTELLATION.bin.segment-02
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 14
+      - uses: actions/upload-artifact@v4
+        with:
+          name: cipc02-drive-constellation-03
+          path: drive-export/ASOLARIA-CONSTELLATION.bin.segment-03
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 14
+      - uses: actions/upload-artifact@v4
+        with:
+          name: cipc02-drive-constellation-04
+          path: drive-export/ASOLARIA-CONSTELLATION.bin.segment-04
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 14
+      - uses: actions/upload-artifact@v4
+        with:
+          name: cipc02-drive-constellation-05
+          path: drive-export/ASOLARIA-CONSTELLATION.bin.segment-05
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 14
+      - uses: actions/upload-artifact@v4
+        with:
+          name: cipc02-drive-constellation-06
+          path: drive-export/ASOLARIA-CONSTELLATION.bin.segment-06
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 14
+      - uses: actions/upload-artifact@v4
+        with:
+          name: cipc02-drive-constellation-07
+          path: drive-export/ASOLARIA-CONSTELLATION.bin.segment-07
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 14
+      - uses: actions/upload-artifact@v4
+        with:
+          name: cipc02-drive-constellation-08
+          path: drive-export/ASOLARIA-CONSTELLATION.bin.segment-08
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 14
+      - uses: actions/upload-artifact@v4
+        with:
+          name: cipc02-drive-constellation-09
+          path: drive-export/ASOLARIA-CONSTELLATION.bin.segment-09
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 14
+      - uses: actions/upload-artifact@v4
+        with:
+          name: cipc02-drive-constellation-10
+          path: drive-export/ASOLARIA-CONSTELLATION.bin.segment-10
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 14
+      - uses: actions/upload-artifact@v4
+        with:
+          name: cipc02-drive-constellation-11
+          path: drive-export/ASOLARIA-CONSTELLATION.bin.segment-11
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 14
+      - uses: actions/upload-artifact@v4
+        with:
+          name: cipc02-drive-constellation-12
+          path: drive-export/ASOLARIA-CONSTELLATION.bin.segment-12
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 14
+      - uses: actions/upload-artifact@v4
+        with:
+          name: cipc02-drive-constellation-manifest
+          path: |
+            drive-export/ASOLARIA-MANIFEST.json
+            drive-export/SHA256SUMS
+            drive-export/SEGMENTS.sha256
+          if-no-files-found: error
+          retention-days: 14
