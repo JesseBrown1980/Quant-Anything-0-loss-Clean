@@ -3,6 +3,7 @@
 import json,pathlib,struct,subprocess,tempfile,sys,zipfile,hashlib
 from transfer_learning import W,N,sha,digest,require,glyphs,measure,read_tar,tarwrite
 from third_level_composition import discover
+from dependency_compaction import evaluate as compact_evaluate
 from silesia_frozen_transfer import CORPUS
 HERE=pathlib.Path(__file__).resolve().parent
 PINS={"dickens":("wiki","c3b593164bdd8b6f06d735e7f7ea2013f0d9ea7453d2201f92453d5d0afe4e18"),
@@ -117,7 +118,7 @@ def run():
     data=read_tar(pathlib.Path("new-input/INPUT.tar"),q["sha256"],q["members"])
     require(q["sha256"]=="02fb125887c587952b4c2401934c51f2016ef6eaf09a11c5c9b3f1861f9856e6")
     require(set(data)=={f"{d}-{j}.bin" for d in PINS for j in range(5)})
-    out=pathlib.Path("result");out.mkdir();result={};exact=0;total_trials=0
+    out=pathlib.Path("result");out.mkdir();result={};exact=0;total_trials=0;compaction_exact=0
     with tempfile.TemporaryDirectory() as t:
         root=pathlib.Path(t);(root/"glyph.bin").write_bytes(g)
         exe=root/"ix";exe.write_bytes((W/"ix-variable").read_bytes());exe.chmod(0o700)
@@ -154,7 +155,11 @@ def run():
                 (out/f"{name}-{a}.bank").write_bytes(b)
                 final[a]={"cost":cost,"archive_sha256":h,"bank_sha256":sha(b),"bank_bytes":len(b),"levels":list(map(len,levels))}
             require(states["inherited"][:len(initial)]==initial)
-            result[name]={"initial_bank_sha256":pin,"initial_levels":list(map(len,initial)),
+            cb,cr=compact_evaluate(root,g,states["inherited"],initial,data[f"{name}-3.bin"],hold)
+            compaction_exact+=cr["exact_codec_replays"]
+            cr["holdout_gain"]=final["inherited"]["cost"]-cr["holdout_cost"]
+            (out/f"{name}-compact.bank").write_bytes(cb)
+            result[name]={"compaction":cr,"initial_bank_sha256":pin,"initial_levels":list(map(len,initial)),
                  "rounds":rounds,"final":final,"holdout_sha256":sha(hold),
                  "inheritance_gain":final["cold"]["cost"]-final["inherited"]["cost"],
                  "continued_learning_gain":final["frozen_inherited"]["cost"]-final["inherited"]["cost"]}
@@ -162,7 +167,7 @@ def run():
     require(total_trials>0)
     require(all(any(r["budget"]>0 for r in v["rounds"]) for v in result.values()))
     report={"scope":"ALL_LEVEL_EXTERNAL_RENEWAL_MATCHED_PR75_INPUTS","domains":result,
-      "exact_codec_replays":exact,"candidate_trials":total_trials,"depth_selftests":tests,
+      "exact_codec_replays":exact+compaction_exact,"learning_exact_codec_replays":exact,"compaction_exact_codec_replays":compaction_exact,"candidate_trials":total_trials,"depth_selftests":tests,
       "negative_controls":negative,"runtime_bytes":(W/"ix-variable").stat().st_size,
       "max_levels":16,"max_ids":2048,"max_expansion_bytes":160,
       "prior_silesia_test_overlap":False,"holdout_selection":False,"equal_actual_budget":True,
