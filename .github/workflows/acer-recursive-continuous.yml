@@ -1,0 +1,133 @@
+name: Acer recursive continuous-state external playback
+on:
+  pull_request:
+    paths:
+      - 'research/acer-contract/recursive_continuous.py'
+      - '.github/workflows/acer-recursive-continuous.yml'
+permissions:
+  contents: read
+  actions: read
+jobs:
+  freeze:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Authenticate accepted full and compact banks and build native engine
+        run: |
+          set -euo pipefail
+          gh run download 47332925421 -n generation-3-capsule -D previous
+          gh run download 47505747536 -n external-renewal-a -D ranked
+          sed 's#  result/#  ranked/#' ranked/RANKING.sha256 | sha256sum -c -
+          mkdir work
+          test "$(git hash-object research/acer-contract/context_mixer.rs)" = 85ef4d15f084896661076044dbc625decc952d4d
+          test "$(git hash-object research/acer-contract/learned_glyph_sync.rs)" = 7dc2ed9da11bf9eedafdb233e77b387323fa8d05
+          test "$(git hash-object research/acer-contract/ix_chain.rs)" = fce9b6223d7828f531e365a83e07dddf9e04e720
+          test "$(git hash-object rust/src/main.rs)" = c836e8f0fc478d641c9fee00f38b5be6d5ba20c4
+          test "$(git hash-object research/joined-quant/path2.rs)" = c62cf03000b6dade20362b1baacea429d281e031
+          rustup toolchain install 1.81.0 --profile minimal --component clippy
+          cp rust/src/main.rs work/room_core.rs
+          cat research/acer-contract/sync_range.rs >> work/room_core.rs
+          cp research/joined-quant/path2.rs work/
+          sed 's/^fn main()/fn previous_sync_main()/' research/acer-contract/sync_online.rs > work/ix.rs
+          python3 research/acer-contract/ix_build.py
+          python3 research/acer-contract/recursive_continuous.py build
+          rustup run 1.81.0 clippy-driver --edition=2021 -O -C strip=symbols -F unsafe_code -F clippy::float_arithmetic -F clippy::float_cmp -F clippy::cast_precision_loss work/ix-recursive-continuous.rs -o work/ix-recursive-continuous
+          python3 research/acer-contract/recursive_continuous.py freeze
+      - uses: actions/upload-artifact@v4
+        with:
+          name: recursive-continuous-banks
+          path: frozen/
+          retention-days: 14
+  source:
+    needs: freeze
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Authenticate real corpus and extract predetermined new slices
+        run: |
+          set -euo pipefail
+          mkdir corpus
+          for name in dickens samba nci; do
+            curl --fail --location --retry 3 --max-time 600 --max-filesize 60000000 "https://raw.githubusercontent.com/MiloszKrajewski/SilesiaCorpus/master/$name.zip" -o "corpus/$name.zip"
+          done
+          python3 research/acer-contract/recursive_continuous.py prepare
+          rm -rf corpus
+      - uses: actions/upload-artifact@v4
+        with:
+          name: recursive-continuous-samples
+          path: samples/
+          retention-days: 14
+  encode:
+    needs: [freeze, source]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: recursive-continuous-banks
+          path: frozen
+      - uses: actions/download-artifact@v4
+        with:
+          name: recursive-continuous-samples
+          path: samples
+      - name: Freeze matched reset and continuous-state streams
+        run: |
+          set -euo pipefail
+          python3 research/acer-contract/recursive_continuous.py encode
+          sha256sum packages/*.tar packages/BUILD.json > packages/PACKAGES.sha256
+      - uses: actions/upload-artifact@v4
+        with:
+          name: recursive-continuous-packages
+          path: packages/
+          retention-days: 14
+  independent-play:
+    needs: encode
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            research/acer-contract/recursive_continuous.py
+            research/acer-contract/transfer_learning.py
+            research/acer-contract/variable_external_learning.py
+            research/acer-contract/third_level_composition.py
+            research/acer-contract/silesia_frozen_transfer.py
+            research/acer-contract/generational_learning.py
+          sparse-checkout-cone-mode: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: recursive-continuous-packages
+          path: packages
+      - name: Independently reconstruct native streams without source or learning state
+        run: |
+          set -euo pipefail
+          test ! -e samples
+          test ! -e frozen
+          test ! -e previous
+          test ! -e ranked
+          test ! -e work
+          sha256sum -c packages/PACKAGES.sha256
+          python3 research/acer-contract/recursive_continuous.py play | tee RECURSIVE-CONT-ACCEPT.hbp
+          sha256sum RECURSIVE-CONT-ACCEPT.json RECURSIVE-CONT-ACCEPT.hbp > RECURSIVE-CONT-ACCEPT.sha256
+      - uses: actions/upload-artifact@v4
+        with:
+          name: recursive-continuous-acceptance
+          path: |
+            RECURSIVE-CONT-ACCEPT.json
+            RECURSIVE-CONT-ACCEPT.hbp
+            RECURSIVE-CONT-ACCEPT.sha256
+          retention-days: 14
