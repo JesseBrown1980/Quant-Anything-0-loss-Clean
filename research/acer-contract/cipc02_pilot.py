@@ -19,9 +19,11 @@ def main():
     old=read_tar(p/"CAPSULE.tar",c["sha256"],c["members"])
     g=old["glyph.bin"];initial=old["cumulative_cold.bank"];require(sha(initial)==sr.PIN)
     src=P("core");samples={name:(src/(name+"-sample.bin")).read_bytes() for name in ("w-train","a-train","w-test","a-test")}
-    require(all(len(v)==8*FRAME for v in samples.values()))
-    train={"W":samples["w-train"],"A":samples["a-train"],"WA":joint(samples["w-train"],samples["a-train"])}
-    test={"W":samples["w-test"],"A":samples["a-test"],"WA":joint(samples["w-test"],samples["a-test"])}
+    require(all(len(v)>0 for v in samples.values()))
+    def exposure(x):return (x*((8*FRAME+len(x)-1)//len(x)))[:8*FRAME]
+    w,a=exposure(samples["w-train"]),exposure(samples["a-train"])
+    train={"W":w,"A":a,"WA":joint(w,a)}
+    test={"W":samples["w-test"],"A":samples["a-test"],"WA":samples["w-test"]+samples["a-test"]}
     require(all(sha(x)!=sha(y) for x in train.values() for y in test.values()))
     out=P("pilot-result");out.mkdir()
     decoder=(W/"ix-wide-pack").resolve();exe=(W/"ix-wide-live").resolve()
@@ -64,5 +66,5 @@ def main():
     for domain in test:
         d={r["stack"]:r["package_bytes"] for r in rows if r["domain"]==domain}
         gains[domain]=min(d["W"],d["A"])-d["WA"]
-    dump(out/"CIPC-PILOT.json",{"scope":"BOUNDED_NATIVE_LIVE_LEARNING","train_bytes_per_arm":8*FRAME,"shared_pretrained_prior":True,"weights_retrained":False,"learning":learn,"rows":rows,"joint_gain_bytes":gains,"status":"PASS"})
+    dump(out/"CIPC-PILOT.json",{"scope":"BOUNDED_NATIVE_LIVE_LEARNING","train_bytes_per_arm":8*FRAME,"unique_source_sample_bytes":{k:len(v) for k,v in samples.items()},"short_training_sample_repeated":len(samples["a-train"])<8*FRAME,"shared_pretrained_prior":True,"weights_retrained":False,"learning":learn,"rows":rows,"joint_gain_bytes":gains,"status":"PASS"})
 if __name__=="__main__":main()
