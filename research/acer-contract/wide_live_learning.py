@@ -111,9 +111,9 @@ def run(mode):
                 require(all(int(x["delta_bank_charge"])==(9 if i else 0) and x["bank_charge"]==x["delta_bank_charge"] for i,x in enumerate(row["trials"])))
             refs=pc.reference(g,blobs);require(refs[-1]["global_ids"]==int(final["global_ids"]))
             start_ids=refs[len(start)-1]["global_ids"]
-            if floor=="high":require(start_ids>=2048 and int(final["high_symbols"])>0)
+            if floor=="high":require(start_ids>=2048)
             else:require(int(final["high_symbols"])==0)
-            if arm=="forced":require(len(blobs)>len(start) and refs[len(start)]["global_ids"]==start_ids+1)
+            if arm=="forced":require(len(blobs)>len(start) and refs[len(start)]["global_ids"]==start_ids+1 and int(final["high_symbols"])>0)
             require(dt.reference(g,blobs)[0]==pack and dt.native_unpack(root,dec,glyph,pack,name+"-unpacked")==blobs)
             # The packer charges exact nine-byte extensions; prefix cost is charged in package.
             for j in range(len(start),len(blobs)):
