@@ -36,8 +36,12 @@ for name,source in (("warm-live","ix-wide-live"),("warm-play","ix-wide-pack")):
         b=change(b,' println!("LIVE_FINAL|',' warm_finish(&state,&dict,&lib)?;\n println!("LIVE_FINAL|')
         s=a+"fn live_run("+b
     else:
-        s=change(s,"let mut state=WidePredictor::new()?;let mut visible=0usize;let mut inits=1usize;","let mut state=warm_initial(&dict,&paths[0])?;let mut visible=0usize;let mut inits=1usize;")
-        s=change(s," let archive=if enc{output.len()}else{input.len()};"," warm_finish(&state,&dict,&lib)?;\n let archive=if enc{output.len()}else{input.len()};")
+        # The generated translation unit contains legacy append/stream
+        # decoders with the same archive-length statement. Scope the edit.
+        a,b=s.split("fn wide_run(",1)
+        b=change(b,"let mut state=WidePredictor::new()?;let mut visible=0usize;let mut inits=1usize;","let mut state=warm_initial(&dict,&paths[0])?;let mut visible=0usize;let mut inits=1usize;")
+        b=change(b," let archive=if enc{output.len()}else{input.len()};"," warm_finish(&state,&dict,&lib)?;\n let archive=if enc{output.len()}else{input.len()};")
+        s=a+"fn wide_run("+b
     s=change(s,"fn ix_run(enc:bool,",extra+"\nfn ix_run(enc:bool,")
     dispatch=" let mut dict=GlyphDict::load(&a[2])?;"
     s=change(s,dispatch,' if a.len()==6&&a[1].starts_with("delta-"){return delta_cli(&a[1],&a[2],&a[3],&a[4],&a[5]);}\n if a.len()==7&&a[1].starts_with("catalog-"){return catalog_cli(&a[1],&a[2],&a[3],&a[4],&a[5],&a[6]);}\n if a.len()==5&&a[1].starts_with("real-"){return real_cli(&a[1],&a[2],&a[3],&a[4]);}\n if a.len()==3&&a[1].starts_with("checkpoint-"){return checkpoint_cli(&a[1],&a[2]);}\n'+dispatch)
