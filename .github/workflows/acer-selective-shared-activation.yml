@@ -1,0 +1,133 @@
+name: Acer selective shared native activation
+on:
+  pull_request:
+    paths:
+      - 'research/acer-contract/selective_shared_activation.py'
+      - '.github/workflows/acer-selective-shared-activation.yml'
+permissions:
+  contents: read
+  actions: read
+jobs:
+  freeze:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Authenticate accepted full and compact banks and build native engine
+        run: |
+          set -euo pipefail
+          gh run download 47508541816 -n recursive-continuous-banks -D accepted
+          mkdir work
+          test "$(git hash-object research/acer-contract/context_mixer.rs)" = 85ef4d15f084896661076044dbc625decc952d4d
+          test "$(git hash-object research/acer-contract/learned_glyph_sync.rs)" = 7dc2ed9da11bf9eedafdb233e77b387323fa8d05
+          test "$(git hash-object research/acer-contract/ix_chain.rs)" = fce9b6223d7828f531e365a83e07dddf9e04e720
+          test "$(git hash-object rust/src/main.rs)" = c836e8f0fc478d641c9fee00f38b5be6d5ba20c4
+          test "$(git hash-object research/joined-quant/path2.rs)" = c62cf03000b6dade20362b1baacea429d281e031
+          rustup toolchain install 1.81.0 --profile minimal --component clippy
+          cp rust/src/main.rs work/room_core.rs
+          cat research/acer-contract/sync_range.rs >> work/room_core.rs
+          cp research/joined-quant/path2.rs work/
+          sed 's/^fn main()/fn previous_sync_main()/' research/acer-contract/sync_online.rs > work/ix.rs
+          python3 research/acer-contract/ix_build.py
+          python3 research/acer-contract/selective_shared_activation.py build
+          rustup run 1.81.0 clippy-driver --edition=2021 -O -C strip=symbols -F unsafe_code -F clippy::float_arithmetic -F clippy::float_cmp -F clippy::cast_precision_loss work/ix-selective.rs -o work/ix-selective
+          python3 research/acer-contract/selective_shared_activation.py freeze
+      - uses: actions/upload-artifact@v4
+        with:
+          name: selective-shared-banks
+          path: frozen/
+          retention-days: 14
+  source:
+    needs: freeze
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Authenticate real corpus and extract predetermined new slices
+        run: |
+          set -euo pipefail
+          mkdir corpus
+          for name in reymont ooffice xml; do
+            curl --fail --location --retry 3 --max-time 600 --max-filesize 60000000 "https://raw.githubusercontent.com/MiloszKrajewski/SilesiaCorpus/master/$name.zip" -o "corpus/$name.zip"
+          done
+          python3 research/acer-contract/selective_shared_activation.py prepare
+          rm -rf corpus
+      - uses: actions/upload-artifact@v4
+        with:
+          name: selective-shared-samples
+          path: samples/
+          retention-days: 14
+  encode:
+    needs: [freeze, source]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: selective-shared-banks
+          path: frozen
+      - uses: actions/download-artifact@v4
+        with:
+          name: selective-shared-samples
+          path: samples
+      - name: Freeze matched prefix-selected streams with direct/shared native parity
+        run: |
+          set -euo pipefail
+          python3 research/acer-contract/selective_shared_activation.py encode
+          sha256sum packages/*.tar packages/BUILD.json packages/TIMING.json > packages/PACKAGES.sha256
+      - uses: actions/upload-artifact@v4
+        with:
+          name: selective-shared-packages
+          path: packages/
+          retention-days: 14
+  independent-play:
+    needs: encode
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            research/acer-contract/selective_shared_activation.py
+            research/acer-contract/recursive_continuous.py
+            research/acer-contract/transfer_learning.py
+            research/acer-contract/variable_external_learning.py
+            research/acer-contract/third_level_composition.py
+            research/acer-contract/silesia_frozen_transfer.py
+            research/acer-contract/generational_learning.py
+          sparse-checkout-cone-mode: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: selective-shared-packages
+          path: packages
+      - name: Independently reconstruct each stream with direct and shared native catalog loaders
+        run: |
+          set -euo pipefail
+          test ! -e samples
+          test ! -e frozen
+          test ! -e previous
+          test ! -e ranked
+          test ! -e accepted
+          test ! -e work
+          sha256sum -c packages/PACKAGES.sha256
+          python3 research/acer-contract/selective_shared_activation.py play | tee SELECTIVE-ACCEPT.hbp
+          sha256sum RECURSIVE-CONT-ACCEPT.json RECURSIVE-CONT-ACCEPT.hbp > RECURSIVE-CONT-ACCEPT.sha256
+      - uses: actions/upload-artifact@v4
+        with:
+          name: selective-shared-acceptance
+          path: |
+            RECURSIVE-CONT-ACCEPT.json
+            RECURSIVE-CONT-ACCEPT.hbp
+            RECURSIVE-CONT-ACCEPT.sha256
+          retention-days: 14
