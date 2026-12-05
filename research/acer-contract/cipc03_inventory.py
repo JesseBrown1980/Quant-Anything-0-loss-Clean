@@ -38,8 +38,10 @@ for kind,listing in (("model",api.list_models(author=owner)),("dataset",api.list
                          "lfs_sha256":digest,"git_blob":blob,"identity":identity,"status":reason,
                          "url":hf_hub_url(rid,f.path,repo_type=kind,revision=rev)})
 rows.sort(key=lambda r:(r["repo"].casefold(),r["type"],r["path"]))
+quarantine={r["identity"] for r in rows if r["status"]=="holdout-quarantine"}
 for r in rows:
     if r["status"]!="candidate":continue
+    if r["identity"] in quarantine:r["status"]="holdout-alias";continue
     if r["identity"] in seen:r["status"]="duplicate"
     else:seen.add(r["identity"])
 totals={}
