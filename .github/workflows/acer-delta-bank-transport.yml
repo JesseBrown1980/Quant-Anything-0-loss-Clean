@@ -1,0 +1,74 @@
+name: Acer exact delta-bank transport
+on:
+  pull_request:
+    paths:
+      - 'research/acer-contract/delta_bank_transport.py'
+      - 'research/acer-contract/ix_bank_pack.rs'
+      - '.github/workflows/acer-delta-bank-transport.yml'
+permissions:
+  contents: read
+  actions: read
+jobs:
+  prepare:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Authenticate accepted full and compact banks and build native engine
+        run: |
+          set -euo pipefail
+          gh run download 47524457525 -n append-address-packages -D accepted
+          (cd accepted && sed 's#  packages/#  #' PACKAGES.sha256 | sha256sum -c -)
+          mkdir work
+          test "$(git hash-object research/acer-contract/context_mixer.rs)" = 85ef4d15f084896661076044dbc625decc952d4d
+          test "$(git hash-object research/acer-contract/learned_glyph_sync.rs)" = 7dc2ed9da11bf9eedafdb233e77b387323fa8d05
+          test "$(git hash-object research/acer-contract/ix_chain.rs)" = fce9b6223d7828f531e365a83e07dddf9e04e720
+          test "$(git hash-object rust/src/main.rs)" = c836e8f0fc478d641c9fee00f38b5be6d5ba20c4
+          test "$(git hash-object research/joined-quant/path2.rs)" = c62cf03000b6dade20362b1baacea429d281e031
+          rustup toolchain install 1.81.0 --profile minimal --component clippy
+          cp rust/src/main.rs work/room_core.rs
+          cat research/acer-contract/sync_range.rs >> work/room_core.rs
+          cp research/joined-quant/path2.rs work/
+          sed 's/^fn main()/fn previous_sync_main()/' research/acer-contract/sync_online.rs > work/ix.rs
+          python3 research/acer-contract/ix_build.py
+          python3 research/acer-contract/delta_bank_transport.py build
+          rustup run 1.81.0 clippy-driver --edition=2021 -O -C strip=symbols -F unsafe_code -F clippy::float_arithmetic -F clippy::float_cmp -F clippy::cast_precision_loss work/ix-bank-pack.rs -o work/ix-bank-pack
+          python3 research/acer-contract/delta_bank_transport.py prepare
+          sha256sum packages/*.tar packages/BUILD.json > packages/PACKAGES.sha256
+      - uses: actions/upload-artifact@v4
+        with:
+          name: delta-bank-packages
+          path: packages/
+          retention-days: 14
+  independent-play:
+    needs: prepare
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: delta-bank-packages
+          path: packages
+      - name: Replay matched full and packed physical packages
+        run: |
+          set -euo pipefail
+          test ! -e accepted && test ! -e frozen && test ! -e work && test ! -e samples
+          sha256sum -c packages/PACKAGES.sha256
+          python3 research/acer-contract/delta_bank_transport.py play | tee PACK-ACCEPT.hbp
+          sha256sum PACK-ACCEPT.json PACK-ACCEPT.hbp > PACK-ACCEPT.sha256
+      - uses: actions/upload-artifact@v4
+        with:
+          name: delta-bank-acceptance
+          path: |
+            PACK-ACCEPT.json
+            PACK-ACCEPT.hbp
+            PACK-ACCEPT.sha256
+          retention-days: 14
