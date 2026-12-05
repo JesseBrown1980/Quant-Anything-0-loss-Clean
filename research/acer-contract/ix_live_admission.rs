@@ -72,9 +72,9 @@ fn live_rank(rows:&[((u16,u16),usize)],bank:&IxBank,worker:&str,arm:&str)->io::R
 fn live_commit(state:&mut IxLearner,lib:&AppendLibrary,dict:&mut GlyphDict,b:&[u8],out:&mut Vec<u8>,schedule:&mut Vec<u8>)->io::Result<(usize,String)>{
  let k=lib.banks.len()-1;let v=lib.banks.len();let local=lib.banks[k].tokenize(dict,b);
  let ids=local.iter().map(|&x|lib.maps[k][usize::from(x)]).collect::<Vec<_>>();
- let mut back=Vec::new();for &x in &ids{back.extend(&lib.exp[x]);}if back!=b{return Err(bad());}
+ let mut back=Vec::new();for &x in &ids{back.extend_from_slice(&lib.exp[x]);}if back!=b{return Err(bad());}
  let payload=live_frames(state,&[ids]).pop().ok_or_else(bad)?;
- let header=[(b.len() as u32).to_le_bytes().as_slice(),&[k as u8,v as u8]].concat();
+ let mut header=(b.len() as u32).to_le_bytes().to_vec();header.extend([k as u8,v as u8]);
  schedule.extend(&header);out.extend(header);
  out.extend((local.len() as u32).to_le_bytes());out.extend((payload.len() as u32).to_le_bytes());
  out.extend(sha256(b).0);out.extend(&payload);
