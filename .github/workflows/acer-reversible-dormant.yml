@@ -39,9 +39,9 @@ jobs:
           marker="fn ix_run(enc:bool,"
           assert s.count(marker)==1
           s=s.replace(marker,j+"\n"+tx+"\n"+marker,1)
-          marker='  "wide-selftest" if a.len()==3=>'
+          marker=" let mut dict=GlyphDict::load(&a[2])?;"
           assert s.count(marker)==1
-          s=s.replace(marker,'  "dormant-tx-test" if a.len()==3=>dormant_tx_selftest(),\n'+marker,1)
+          s=s.replace(marker,' if a.len()==3&&a[1]=="dormant-tx-test"{return dormant_tx_selftest();}\n'+marker,1)
           Path("work/ix-dormant-tx.rs").write_text(s)
           PY
           rustup run 1.81.0 clippy-driver --edition=2021 -O -C strip=symbols -F unsafe_code -F clippy::float_arithmetic -F clippy::float_cmp -F clippy::cast_precision_loss work/ix-dormant-tx.rs -o work/ix-dormant-tx
