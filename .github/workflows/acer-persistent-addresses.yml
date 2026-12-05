@@ -1,0 +1,137 @@
+name: Acer persistent append-only functional addresses
+on:
+  pull_request:
+    paths:
+      - 'research/acer-contract/persistent_addresses.py'
+      - 'research/acer-contract/ix_append_address.rs'
+      - '.github/workflows/acer-persistent-addresses.yml'
+permissions:
+  contents: read
+  actions: read
+jobs:
+  freeze:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Authenticate accepted full and compact banks and build native engine
+        run: |
+          set -euo pipefail
+          gh run download 47508541816 -n recursive-continuous-banks -D accepted
+          gh run download 47520865167 -n shared-recursive-ranking-shared -D ranked
+          mkdir work
+          test "$(git hash-object research/acer-contract/context_mixer.rs)" = 85ef4d15f084896661076044dbc625decc952d4d
+          test "$(git hash-object research/acer-contract/learned_glyph_sync.rs)" = 7dc2ed9da11bf9eedafdb233e77b387323fa8d05
+          test "$(git hash-object research/acer-contract/ix_chain.rs)" = fce9b6223d7828f531e365a83e07dddf9e04e720
+          test "$(git hash-object rust/src/main.rs)" = c836e8f0fc478d641c9fee00f38b5be6d5ba20c4
+          test "$(git hash-object research/joined-quant/path2.rs)" = c62cf03000b6dade20362b1baacea429d281e031
+          rustup toolchain install 1.81.0 --profile minimal --component clippy
+          cp rust/src/main.rs work/room_core.rs
+          cat research/acer-contract/sync_range.rs >> work/room_core.rs
+          cp research/joined-quant/path2.rs work/
+          sed 's/^fn main()/fn previous_sync_main()/' research/acer-contract/sync_online.rs > work/ix.rs
+          python3 research/acer-contract/ix_build.py
+          python3 research/acer-contract/persistent_addresses.py build
+          rustup run 1.81.0 clippy-driver --edition=2021 -O -C strip=symbols -F unsafe_code -F clippy::float_arithmetic -F clippy::float_cmp -F clippy::cast_precision_loss work/ix-append.rs -o work/ix-append
+          python3 research/acer-contract/persistent_addresses.py freeze
+      - uses: actions/upload-artifact@v4
+        with:
+          name: append-address-banks
+          path: frozen/
+          retention-days: 14
+  source:
+    needs: freeze
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Reuse exact authenticated PR77 evaluation samples
+        run: |
+          set -euo pipefail
+          gh run download 47508541816 -n recursive-continuous-samples -D samples
+      - uses: actions/upload-artifact@v4
+        with:
+          name: append-address-samples
+          path: samples/
+          retention-days: 14
+  encode:
+    needs: [freeze, source]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: append-address-banks
+          path: frozen
+      - uses: actions/download-artifact@v4
+        with:
+          name: append-address-samples
+          path: samples
+      - name: Freeze staged, eager and epoch-reset streams
+        run: |
+          set -euo pipefail
+          python3 research/acer-contract/persistent_addresses.py encode
+          sha256sum packages/*.tar packages/BUILD.json > packages/PACKAGES.sha256
+      - uses: actions/upload-artifact@v4
+        with:
+          name: append-address-packages
+          path: packages/
+          retention-days: 14
+  independent-play:
+    needs: encode
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            research/acer-contract/persistent_addresses.py
+            research/acer-contract/ix_append_address.rs
+            research/acer-contract/recursive_continuous.py
+            research/acer-contract/transfer_learning.py
+            research/acer-contract/variable_external_learning.py
+            research/acer-contract/third_level_composition.py
+            research/acer-contract/silesia_frozen_transfer.py
+            research/acer-contract/generational_learning.py
+          sparse-checkout-cone-mode: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: append-address-packages
+          path: packages
+      - name: Verify staged and eager playback independently from packages
+        run: |
+          set -euo pipefail
+          test ! -e samples
+          test ! -e frozen
+          test ! -e previous
+          test ! -e ranked
+          test ! -e accepted
+          test ! -e work
+          sha256sum -c packages/PACKAGES.sha256
+          python3 research/acer-contract/persistent_addresses.py play | tee APPEND-ACCEPT.hbp
+          sha256sum APPEND-ACCEPT.json APPEND-ACCEPT.hbp > APPEND-ACCEPT.sha256
+      - uses: actions/upload-artifact@v4
+        with:
+          name: append-address-acceptance
+          path: |
+            APPEND-ACCEPT.json
+            APPEND-ACCEPT.hbp
+            APPEND-ACCEPT.sha256
+          retention-days: 14
