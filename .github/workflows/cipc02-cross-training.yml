@@ -1,0 +1,95 @@
+name: CIPC02 Wiki10 Asolaria cross-training
+on:
+  pull_request:
+    paths:
+      - 'research/acer-contract/cipc02_*.py'
+      - '.github/workflows/cipc02-cross-training.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  full-source-core:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 360
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Build original integer-only master-key trainer
+        run: |
+          set -euo pipefail
+          rustup toolchain install 1.81.0 --profile minimal --component clippy
+          cargo +1.81.0 clippy --release --manifest-path rust/Cargo.toml -- -D warnings
+          cargo +1.81.0 build --release --manifest-path rust/Cargo.toml
+      - name: Train independent and joint keys on authenticated full-volume source
+        run: |
+          set -euo pipefail
+          python3 research/acer-contract/cipc02_core.py
+          (cd cipc-result && sha256sum * > SHA256SUMS)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: cipc02-core
+          path: cipc-result/
+          retention-days: 14
+  native-live-pilot:
+    needs: full-source-core
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: cipc02-core
+          path: core
+      - name: Authenticate original neural and Quant8 machinery and compile native pilot
+        run: |
+          set -euo pipefail
+          (cd core && sha256sum -c SHA256SUMS)
+          gh run download 47509194925 -n cross-generation-3 -D previous
+          gh run download 47001690946 -n acer-all-neural-inference -D models
+          sed 's#  work/#  models/#' models/L012.sha256 | sha256sum -c -
+          test "$(git hash-object research/gnn-residual/gnn_fixed.rs)" = b120b81c47d2b38dc272ff5ec60fd461d8e948f7
+          rustup toolchain install 1.81.0 --profile minimal --component clippy
+          rustup run 1.81.0 clippy-driver --edition=2021 -O -F unsafe_code -F clippy::float_arithmetic -F clippy::float_cmp -F clippy::cast_precision_loss research/acer-contract/l012_rank.rs -o l012-rank
+          mkdir -p neural-src
+          cp research/gnn-residual/gnn_fixed.rs research/acer-contract/l4_ix_rank.rs neural-src/
+          rustup run 1.81.0 clippy-driver --edition=2021 -O -F unsafe_code -F clippy::float_arithmetic -F clippy::float_cmp -F clippy::cast_precision_loss neural-src/l4_ix_rank.rs -o l4-ix-rank
+          test "$(git hash-object research/joined-quant/main.rs)" = 127df32db37bacc5ef9610bf8fd226014927c50d
+          test "$(git hash-object research/joined-quant/path2.rs)" = c62cf03000b6dade20362b1baacea429d281e031
+          test "$(git hash-object research/joined-quant/omega_operator_catalog.rs)" = 1535e158b21b1c2b9ece4dce84e0e9779498ec19
+          mkdir -p quant-src
+          cp research/joined-quant/{path2.rs,omega_operator_catalog.rs} quant-src/
+          sed 's/^fn main()/fn joined_main()/' research/joined-quant/main.rs > quant-src/quant8.rs
+          cat research/acer-contract/quant8_ix_rank.rs >> quant-src/quant8.rs
+          rustup run 1.81.0 clippy-driver --edition=2021 -O -F unsafe_code -F clippy::float_arithmetic -F clippy::float_cmp -F clippy::cast_precision_loss quant-src/quant8.rs -o quant8-ix-rank
+          mkdir work
+          test "$(git hash-object research/acer-contract/context_mixer.rs)" = 85ef4d15f084896661076044dbc625decc952d4d
+          test "$(git hash-object research/acer-contract/learned_glyph_sync.rs)" = 7dc2ed9da11bf9eedafdb233e77b387323fa8d05
+          test "$(git hash-object research/acer-contract/ix_chain.rs)" = fce9b6223d7828f531e365a83e07dddf9e04e720
+          test "$(git hash-object rust/src/main.rs)" = c836e8f0fc478d641c9fee00f38b5be6d5ba20c4
+          test "$(git hash-object research/joined-quant/path2.rs)" = c62cf03000b6dade20362b1baacea429d281e031
+          rustup toolchain install 1.81.0 --profile minimal --component clippy
+          cp rust/src/main.rs work/room_core.rs
+          cat research/acer-contract/sync_range.rs >> work/room_core.rs
+          cp research/joined-quant/path2.rs work/
+          sed 's/^fn main()/fn previous_sync_main()/' research/acer-contract/sync_online.rs > work/ix.rs
+          python3 research/acer-contract/ix_build.py
+          python3 research/acer-contract/wide_live_learning.py build
+          rustup run 1.81.0 clippy-driver --edition=2021 -O -C strip=symbols -F unsafe_code -F clippy::float_arithmetic -F clippy::float_cmp -F clippy::cast_precision_loss work/ix-wide-live.rs -o work/ix-wide-live
+          rustup run 1.81.0 clippy-driver --edition=2021 -O -C strip=symbols -F unsafe_code -F clippy::float_arithmetic -F clippy::float_cmp -F clippy::cast_precision_loss work/ix-wide-pack.rs -o work/ix-wide-pack
+          python3 research/acer-contract/cipc02_pilot.py
+          (cd pilot-result && sha256sum * > SHA256SUMS)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: cipc02-pilot
+          path: pilot-result/
+          retention-days: 14
