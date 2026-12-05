@@ -1,0 +1,133 @@
+name: Acer live multi-frame recursive admission
+on:
+  pull_request:
+    paths:
+      - 'research/acer-contract/live_recursive_admission.py'
+      - 'research/acer-contract/ix_live_admission.rs'
+      - '.github/workflows/acer-live-recursive-admission.yml'
+permissions:
+  contents: read
+  actions: read
+jobs:
+  evaluate:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        replica: [copy, bitmap]
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Authenticate original frozen neural banks and resume verified frequency states
+        run: |
+          set -euo pipefail
+          gh run download 47520865167 -n shared-recursive-ranking-inputs -D new-input
+          gh run download 47524457525 -n append-address-banks -D accepted
+          gh run download 47509194925 -n cross-generation-3 -D previous
+          gh run download 47001690946 -n acer-all-neural-inference -D models
+          sed 's#  work/#  models/#' models/L012.sha256 | sha256sum -c -
+          test "$(git hash-object research/gnn-residual/gnn_fixed.rs)" = b120b81c47d2b38dc272ff5ec60fd461d8e948f7
+          rustup toolchain install 1.81.0 --profile minimal --component clippy
+          rustup run 1.81.0 clippy-driver --edition=2021 -O -F unsafe_code -F clippy::float_arithmetic -F clippy::float_cmp -F clippy::cast_precision_loss research/acer-contract/l012_rank.rs -o l012-rank
+          mkdir -p neural-src
+          cp research/gnn-residual/gnn_fixed.rs research/acer-contract/l4_ix_rank.rs neural-src/
+          rustup run 1.81.0 clippy-driver --edition=2021 -O -F unsafe_code -F clippy::float_arithmetic -F clippy::float_cmp -F clippy::cast_precision_loss neural-src/l4_ix_rank.rs -o l4-ix-rank
+          test "$(git hash-object research/joined-quant/main.rs)" = 127df32db37bacc5ef9610bf8fd226014927c50d
+          test "$(git hash-object research/joined-quant/path2.rs)" = c62cf03000b6dade20362b1baacea429d281e031
+          test "$(git hash-object research/joined-quant/omega_operator_catalog.rs)" = 1535e158b21b1c2b9ece4dce84e0e9779498ec19
+          mkdir -p quant-src
+          cp research/joined-quant/{path2.rs,omega_operator_catalog.rs} quant-src/
+          sed 's/^fn main()/fn joined_main()/' research/joined-quant/main.rs > quant-src/quant8.rs
+          cat research/acer-contract/quant8_ix_rank.rs >> quant-src/quant8.rs
+          rustup run 1.81.0 clippy-driver --edition=2021 -O -F unsafe_code -F clippy::float_arithmetic -F clippy::float_cmp -F clippy::cast_precision_loss quant-src/quant8.rs -o quant8-ix-rank
+          mkdir work
+          test "$(git hash-object research/acer-contract/context_mixer.rs)" = 85ef4d15f084896661076044dbc625decc952d4d
+          test "$(git hash-object research/acer-contract/learned_glyph_sync.rs)" = 7dc2ed9da11bf9eedafdb233e77b387323fa8d05
+          test "$(git hash-object research/acer-contract/ix_chain.rs)" = fce9b6223d7828f531e365a83e07dddf9e04e720
+          test "$(git hash-object rust/src/main.rs)" = c836e8f0fc478d641c9fee00f38b5be6d5ba20c4
+          test "$(git hash-object research/joined-quant/path2.rs)" = c62cf03000b6dade20362b1baacea429d281e031
+          rustup toolchain install 1.81.0 --profile minimal --component clippy
+          cp rust/src/main.rs work/room_core.rs
+          cat research/acer-contract/sync_range.rs >> work/room_core.rs
+          cp research/joined-quant/path2.rs work/
+          sed 's/^fn main()/fn previous_sync_main()/' research/acer-contract/sync_online.rs > work/ix.rs
+          python3 research/acer-contract/ix_build.py
+          python3 research/acer-contract/live_recursive_admission.py build
+          rustup run 1.81.0 clippy-driver --edition=2021 -O -C strip=symbols -F unsafe_code -F clippy::float_arithmetic -F clippy::float_cmp -F clippy::cast_precision_loss work/ix-live.rs -o work/ix-live
+          python3 research/acer-contract/live_recursive_admission.py run "${{ matrix.replica }}" | tee RANKING.hbp
+          sha256sum result/*.tar result/RANKING.json > result/RANKING.sha256
+      - uses: actions/upload-artifact@v4
+        with:
+          name: live-recursive-admission-${{ matrix.replica }}
+          path: result/
+          retention-days: 14
+  compare:
+    needs: evaluate
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: live-recursive-admission-copy
+          path: a
+      - uses: actions/download-artifact@v4
+        with:
+          name: live-recursive-admission-bitmap
+          path: b
+      - name: Compare independent receipts and frozen final states
+        run: |
+          set -euo pipefail
+          for dir in a b; do sed "s#  result/#  $dir/#" "$dir/RANKING.sha256" | sha256sum -c -; done
+          diff -r --exclude=COUNTS.json a b
+          python3 - <<'PY'
+          import json
+          from pathlib import Path
+          r=json.loads(Path("a/RANKING.json").read_text())
+          a=json.loads(Path("a/COUNTS.json").read_text())
+          b=json.loads(Path("b/COUNTS.json").read_text())
+          assert a["mode"]=="copy" and b["mode"]=="bitmap"
+          assert set(a["runs"])==set(b["runs"])==set(r["runs"])
+          for k,v in r["runs"].items():
+              n=int(v["final"]["trials"])
+              assert a["runs"][k]["full_clones"]==b["runs"][k]["rollbacks"]==n
+              assert a["runs"][k]["rollbacks"]==b["runs"][k]["full_clones"]==0
+          assert len(r["runs"])==7 and r["forced_control_admissions"]>=1
+          PY
+          mkdir result
+          cp b/*.tar b/RANKING.json result/
+          sha256sum result/*.tar result/RANKING.json > result/PACKAGES.sha256
+      - uses: actions/upload-artifact@v4
+        with:
+          name: live-recursive-admission-packages
+          path: result/
+          retention-days: 14
+  independent-play:
+    needs: compare
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: live-recursive-admission-packages
+          path: result
+      - run: |
+          set -euo pipefail
+          test ! -e previous && test ! -e accepted && test ! -e models && test ! -e new-input && test ! -e work
+          sha256sum -c result/PACKAGES.sha256
+          python3 research/acer-contract/live_recursive_admission.py play | tee LIVE-ACCEPT.hbp
+          sha256sum LIVE-ACCEPT.json LIVE-ACCEPT.hbp > LIVE-ACCEPT.sha256
+      - uses: actions/upload-artifact@v4
+        with:
+          name: live-recursive-admission-acceptance
+          path: |
+            LIVE-ACCEPT.json
+            LIVE-ACCEPT.hbp
+            LIVE-ACCEPT.sha256
+          retention-days: 14
