@@ -1,0 +1,288 @@
+name: Acer cross-file generational learning
+on:
+  pull_request:
+    paths:
+      - 'research/acer-contract/cross_corpus_generations.py'
+      - '.github/workflows/acer-cross-corpus-generations.yml'
+permissions:
+  contents: read
+  actions: read
+jobs:
+  freeze:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            research/acer-contract/cross_corpus_generations.py
+            research/acer-contract/transfer_learning.py
+            research/acer-contract/variable_external_learning.py
+            research/acer-contract/third_level_composition.py
+            research/acer-contract/dependency_compaction.py
+            research/acer-contract/silesia_frozen_transfer.py
+            research/acer-contract/generational_learning.py
+          sparse-checkout-cone-mode: false
+      - name: Freeze accepted native runtime and ancestral bank
+        run: |
+          set -euo pipefail
+          gh run download 47508541816 -n recursive-continuous-banks -D accepted
+          python3 research/acer-contract/cross_corpus_generations.py freeze
+      - uses: actions/upload-artifact@v4
+        with:
+          name: cross-generation-0
+          path: gen0/
+          retention-days: 14
+  prepare:
+    needs: freeze
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            research/acer-contract/cross_corpus_generations.py
+            research/acer-contract/transfer_learning.py
+            research/acer-contract/variable_external_learning.py
+            research/acer-contract/third_level_composition.py
+            research/acer-contract/dependency_compaction.py
+            research/acer-contract/silesia_frozen_transfer.py
+            research/acer-contract/generational_learning.py
+          sparse-checkout-cone-mode: false
+      - name: Authenticate three external files and seal disjoint samples
+        run: |
+          set -euo pipefail
+          mkdir corpus
+          for name in webster mozilla osdb; do
+            curl --fail --location --retry 3 --max-time 600 --max-filesize 60000000 "https://raw.githubusercontent.com/MiloszKrajewski/SilesiaCorpus/master/$name.zip" -o "corpus/$name.zip"
+          done
+          python3 research/acer-contract/cross_corpus_generations.py prepare
+          rm -rf corpus
+      - uses: actions/upload-artifact@v4
+        with:
+          name: cross-input-1
+          path: input1/
+          retention-days: 14
+      - uses: actions/upload-artifact@v4
+        with:
+          name: cross-input-2
+          path: input2/
+          retention-days: 14
+      - uses: actions/upload-artifact@v4
+        with:
+          name: cross-input-3
+          path: input3/
+          retention-days: 14
+  generation1:
+    needs: [prepare, freeze]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            research/acer-contract/cross_corpus_generations.py
+            research/acer-contract/transfer_learning.py
+            research/acer-contract/variable_external_learning.py
+            research/acer-contract/third_level_composition.py
+            research/acer-contract/dependency_compaction.py
+            research/acer-contract/silesia_frozen_transfer.py
+            research/acer-contract/generational_learning.py
+          sparse-checkout-cone-mode: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: cross-generation-0
+          path: incoming
+      - uses: actions/download-artifact@v4
+        with:
+          name: cross-input-1
+          path: new-input
+      - name: Continue canonical learning on one new source
+        run: |
+          set -euo pipefail
+          test ! -e work
+          test ! -e accepted
+          test ! -e corpus
+          test "$(find incoming -maxdepth 1 -type f | wc -l)" = 2
+          test "$(find new-input -maxdepth 1 -type f | wc -l)" = 2
+          python3 research/acer-contract/cross_corpus_generations.py run 1 incoming new-input outgoing
+      - uses: actions/upload-artifact@v4
+        with:
+          name: cross-generation-1
+          path: |
+            outgoing/CAPSULE.tar
+            outgoing/CAPSULE.json
+          retention-days: 14
+      - uses: actions/upload-artifact@v4
+        with:
+          name: cross-receipt-1
+          path: outgoing/RESULT.json
+          retention-days: 14
+  generation2:
+    needs: [prepare, generation1]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            research/acer-contract/cross_corpus_generations.py
+            research/acer-contract/transfer_learning.py
+            research/acer-contract/variable_external_learning.py
+            research/acer-contract/third_level_composition.py
+            research/acer-contract/dependency_compaction.py
+            research/acer-contract/silesia_frozen_transfer.py
+            research/acer-contract/generational_learning.py
+          sparse-checkout-cone-mode: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: cross-generation-1
+          path: incoming
+      - uses: actions/download-artifact@v4
+        with:
+          name: cross-input-2
+          path: new-input
+      - name: Continue canonical learning on one new source
+        run: |
+          set -euo pipefail
+          test ! -e work
+          test ! -e accepted
+          test ! -e corpus
+          test "$(find incoming -maxdepth 1 -type f | wc -l)" = 2
+          test "$(find new-input -maxdepth 1 -type f | wc -l)" = 2
+          python3 research/acer-contract/cross_corpus_generations.py run 2 incoming new-input outgoing
+      - uses: actions/upload-artifact@v4
+        with:
+          name: cross-generation-2
+          path: |
+            outgoing/CAPSULE.tar
+            outgoing/CAPSULE.json
+          retention-days: 14
+      - uses: actions/upload-artifact@v4
+        with:
+          name: cross-receipt-2
+          path: outgoing/RESULT.json
+          retention-days: 14
+  generation3:
+    needs: [prepare, generation2]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            research/acer-contract/cross_corpus_generations.py
+            research/acer-contract/transfer_learning.py
+            research/acer-contract/variable_external_learning.py
+            research/acer-contract/third_level_composition.py
+            research/acer-contract/dependency_compaction.py
+            research/acer-contract/silesia_frozen_transfer.py
+            research/acer-contract/generational_learning.py
+          sparse-checkout-cone-mode: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: cross-generation-2
+          path: incoming
+      - uses: actions/download-artifact@v4
+        with:
+          name: cross-input-3
+          path: new-input
+      - name: Continue canonical learning on one new source
+        run: |
+          set -euo pipefail
+          test ! -e work
+          test ! -e accepted
+          test ! -e corpus
+          test "$(find incoming -maxdepth 1 -type f | wc -l)" = 2
+          test "$(find new-input -maxdepth 1 -type f | wc -l)" = 2
+          python3 research/acer-contract/cross_corpus_generations.py run 3 incoming new-input outgoing
+      - uses: actions/upload-artifact@v4
+        with:
+          name: cross-generation-3
+          path: |
+            outgoing/CAPSULE.tar
+            outgoing/CAPSULE.json
+          retention-days: 14
+      - uses: actions/upload-artifact@v4
+        with:
+          name: cross-receipt-3
+          path: outgoing/RESULT.json
+          retention-days: 14
+  reference:
+    needs: [freeze, prepare, generation1, generation2, generation3]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            research/acer-contract/cross_corpus_generations.py
+            research/acer-contract/transfer_learning.py
+            research/acer-contract/variable_external_learning.py
+            research/acer-contract/third_level_composition.py
+            research/acer-contract/dependency_compaction.py
+            research/acer-contract/silesia_frozen_transfer.py
+            research/acer-contract/generational_learning.py
+          sparse-checkout-cone-mode: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: cross-generation-0
+          path: gen0
+      - uses: actions/download-artifact@v4
+        with:
+          name: cross-input-1
+          path: input1
+      - uses: actions/download-artifact@v4
+        with:
+          name: cross-generation-1
+          path: staged1
+      - uses: actions/download-artifact@v4
+        with:
+          name: cross-receipt-1
+          path: staged1
+      - uses: actions/download-artifact@v4
+        with:
+          name: cross-input-2
+          path: input2
+      - uses: actions/download-artifact@v4
+        with:
+          name: cross-generation-2
+          path: staged2
+      - uses: actions/download-artifact@v4
+        with:
+          name: cross-receipt-2
+          path: staged2
+      - uses: actions/download-artifact@v4
+        with:
+          name: cross-input-3
+          path: input3
+      - uses: actions/download-artifact@v4
+        with:
+          name: cross-generation-3
+          path: staged3
+      - uses: actions/download-artifact@v4
+        with:
+          name: cross-receipt-3
+          path: staged3
+      - name: Compare separate receivers against one-runner sequential reference
+        run: |
+          set -euo pipefail
+          python3 research/acer-contract/cross_corpus_generations.py verify | tee CROSS-GENERATION-ACCEPT.hbp
+          sha256sum CROSS-GENERATION-ACCEPT.json CROSS-GENERATION-ACCEPT.hbp > CROSS-GENERATION-ACCEPT.sha256
+      - uses: actions/upload-artifact@v4
+        with:
+          name: cross-generation-acceptance
+          path: |
+            CROSS-GENERATION-ACCEPT.json
+            CROSS-GENERATION-ACCEPT.hbp
+            CROSS-GENERATION-ACCEPT.sha256
+          retention-days: 14
