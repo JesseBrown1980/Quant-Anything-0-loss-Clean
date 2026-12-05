@@ -1,0 +1,66 @@
+name: CIPC02 joint versus routed specialist freeze and play
+on:
+  pull_request:
+    paths:
+      - 'research/acer-contract/cipc02_routed.py'
+      - '.github/workflows/cipc02-routed-play.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  freeze-packages:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 360
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Authenticate accepted keys and build unchanged integer decoder
+        run: |
+          set -euo pipefail
+          gh run download 47553340221 -n cipc02-core -D accepted-core
+          (cd accepted-core && sha256sum -c SHA256SUMS)
+          rustup toolchain install 1.81.0 --profile minimal --component clippy
+          cargo +1.81.0 clippy --release --manifest-path rust/Cargo.toml -- -D warnings
+          cargo +1.81.0 build --release --manifest-path rust/Cargo.toml
+      - name: Seal actual joint and specialist packages
+        run: |
+          set -euo pipefail
+          python3 research/acer-contract/cipc02_routed.py build
+          (cd routing-result && sha256sum * > SHA256SUMS)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: cipc02-routing-packages
+          path: routing-result/
+          compression-level: 0
+          retention-days: 14
+  independent-play:
+    needs: freeze-packages
+    runs-on: ubuntu-24.04
+    timeout-minutes: 360
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: cipc02-routing-packages
+          path: routing-result
+      - name: Isolated PLAY using only frozen packages
+        run: |
+          set -euo pipefail
+          test ! -e accepted-core && test ! -e routing-work
+          (cd routing-result && sha256sum -c SHA256SUMS)
+          python3 research/acer-contract/cipc02_routed.py play
+          sha256sum ROUTING-PLAY.json > ROUTING-PLAY.sha256
+      - uses: actions/upload-artifact@v4
+        with:
+          name: cipc02-routing-play
+          path: |
+            ROUTING-PLAY.json
+            ROUTING-PLAY.sha256
+          retention-days: 14
