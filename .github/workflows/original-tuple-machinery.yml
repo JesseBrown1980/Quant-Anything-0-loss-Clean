@@ -1,0 +1,178 @@
+name: Original 3200 tuple machinery-only round trip
+on:
+  push:
+    paths:
+      - '.github/workflows/original-tuple-machinery.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  freeze:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Recover original accepted machinery without training or Wiki inputs
+        run: |
+          set -euo pipefail
+          gh run download 47587277405 -n cipc16-unified-population -D population
+          gh run download 47587277405 -n cipc16-unified-play -D accepted
+          (cd population && sha256sum -c SHA256SUMS)
+          (cd accepted && sha256sum -c UNIFIED-PLAY.sha256)
+          mkdir -p stack/cold stack/extended/collective stack/extended/neural stack/extended/omega stack/extended/brown stack/extended/recipes
+          python3 - <<'PY'
+          import hashlib,json,pathlib,shutil
+          P=pathlib.Path
+          p=P("population");r=json.loads((p/"RESULT.json").read_text());a=json.loads(P("accepted/UNIFIED-PLAY.json").read_text())
+          g=json.loads((p/"g2.json").read_text())
+          def sha(p):return hashlib.sha256(p.read_bytes()).hexdigest()
+          assert r["status"]=="PASS" and a["status"]=="PASS" and a["independent_exact_streams"]==286
+          assert sha(p/"ix")==a["decoder_sha256"]
+          assert sha(p/"glyph.bin")==a["glyph_sha256"]
+          assert sha(p/"g2.bank")==g["bank_sha256"]==a["history"][-1]["bank_sha256"]
+          assert sum((p/n).stat().st_size for n in ("ix","glyph.bin","g2.bank"))==562810
+          assert sha(p/"g2.xz")==g["checkpoint_sha256"]
+          for n in ("ix","glyph.bin","g2.bank"):
+              shutil.copyfile(p/n,P("stack/cold")/n)
+          for n in ("ix","glyph.bin","g2.bank","g2.xz","g2.json"):
+              shutil.copyfile(p/n,P("stack/extended/collective")/n)
+          PY
+          gh run download 47001690946 -n acer-all-neural-inference -D stack/extended/neural
+          gh run download 47589227028 -n cipc18-native-registry -D stack/extended/omega
+          gh run download 47591672584 -n cipc20-brown-maps -D stack/extended/brown
+          gh run download 47595695798 -n cipc25-recipes-and-states -D stack/extended/recipes
+          # Extended stack contains saved component artifacts, not a newly validated integrated decoder.
+          test "$(git hash-object rust/src/main.rs)" = c836e8f0fc478d641c9fee00f38b5be6d5ba20c4
+          echo "567d937b8942aaaf5fc95a752ddf1ecc40a51031867834dfc4515467b7702f77  master-key/masterkey.xz" | sha256sum -c -
+      - name: Compile original tuple codec and minimal unpack-only entry point
+        run: |
+          set -euo pipefail
+          rustup toolchain install 1.81.0 --profile minimal --component clippy
+          rustup run 1.81.0 clippy-driver --edition=2021 -C opt-level=z -C panic=abort -C strip=symbols -F unsafe_code -F clippy::float_arithmetic -F clippy::float_cmp -F clippy::cast_precision_loss rust/src/main.rs -o original-quant
+          python3 - <<'PY'
+          from pathlib import Path
+          s=Path("rust/src/main.rs").read_text()
+          assert s.count("fn main() {")==1
+          s=s[:s.index("fn main() {")]+'''fn main() {
+              let a:Vec<String>=std::env::args().collect();
+              if a.len()!=4 {std::process::exit(2);}
+              if let Err(e)=unpack(&a[1],2,&a[2],&a[3]) {
+                  eprintln!("{e}");std::process::exit(1);
+              }
+          }
+          '''
+          Path("play.rs").write_text(s)
+          PY
+          rustup run 1.81.0 clippy-driver --edition=2021 -C opt-level=z -C panic=abort -C strip=symbols -F unsafe_code -F clippy::float_arithmetic -F clippy::float_cmp -F clippy::cast_precision_loss play.rs -o unpack
+          mkdir -p frozen
+          xz -6 -c unpack > frozen/unpack.xz
+          cp master-key/masterkey.xz frozen/
+          xz -dc frozen/masterkey.xz > key.raw
+          test "$(stat -c %s key.raw)" = 33554432
+          cat > frozen/play.sh <<'SH'
+          #!/bin/sh
+          set -eu
+          test "$#" = 2
+          case "$1" in cold|extended) ;; *) exit 2;; esac
+          d=$(mktemp -d)
+          trap 'rm -rf "$d"' EXIT
+          xz -dc unpack.xz > "$d/unpack"
+          chmod 700 "$d/unpack"
+          xz -dc masterkey.xz > "$d/key.raw"
+          "$d/unpack" "$d/key.raw" "$1.rooms" "$2"
+          SH
+          chmod 700 frozen/play.sh
+          for arm in cold extended; do
+            tar --sort=name --mtime=@0 --owner=0 --group=0 --numeric-owner --format=ustar -cf "$arm.tar" -C "stack/$arm" .
+            ./original-quant pack key.raw 2 "$arm.tar" "frozen/$arm.rooms" "$arm.stubs"
+            ./original-quant unpack key.raw 2 "frozen/$arm.rooms" "$arm.back"
+            cmp "$arm.tar" "$arm.back"
+            rm "$arm.back"
+          done
+          python3 - <<'PY'
+          import hashlib,json,pathlib
+          P=pathlib.Path
+          def sha(p):
+              with p.open("rb") as f:return hashlib.file_digest(f,"sha256").hexdigest()
+          p=P("frozen")
+          common={n:(p/n).stat().st_size for n in ("play.sh","unpack.xz","masterkey.xz")}
+          rows=[]
+          for arm in ("cold","extended"):
+              t=P(arm+".tar");r=p/(arm+".rooms");n=r.stat().st_size
+              assert n%3200==0
+              files={str(x.relative_to(P("stack")/arm)):{"bytes":x.stat().st_size,"sha256":sha(x)} for x in sorted((P("stack")/arm).rglob("*")) if x.is_file()}
+              rows.append(dict(arm=arm,original_members_bytes=sum(x["bytes"] for x in files.values()),tar_bytes=t.stat().st_size,tar_sha256=sha(t),room_count=n//3200,room_bytes=n,rooms_sha256=sha(r),optional_stub_bytes=P(arm+".stubs").stat().st_size,paid_startup_bytes=n+sum(common.values()),members=files))
+          result=dict(status="FROZEN",scope="ORIGINAL_3200_BYTE_LOSSLESS_ROOMS_NOT_DRILL_DESCRIPTOR",common=common,quant_decoder_bytes=P("unpack").stat().st_size,quant_encoder_bytes=P("original-quant").stat().st_size,quant_system_bytes=sum(common.values()),common_sha256={n:sha(p/n) for n in common},rows=rows,training_bytes_read=0,source_corpus_bytes_read=0,host_dependencies=["Linux x86-64 ABI","POSIX shell","xz","mktemp","chmod","rm"],extended_scope="saved component artifacts including warm checkpoint, not integrated neural training runtime")
+          P("receipt").mkdir();P("receipt/RESULT.json").write_text(json.dumps(result,sort_keys=True,indent=2)+"\n")
+          print("TUPLE_MACHINE_FREEZE|"+json.dumps({k:v for k,v in result.items() if k!="rows"},sort_keys=True),flush=True)
+          for row in rows:print("TUPLE_MACHINE_SIZE|"+json.dumps({k:v for k,v in row.items() if k!="members"},sort_keys=True),flush=True)
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: original-tuple-machine
+          path: frozen/
+          compression-level: 0
+          retention-days: 90
+      - uses: actions/upload-artifact@v4
+        with:
+          name: original-tuple-freeze
+          path: receipt/
+          retention-days: 90
+  play:
+    needs: freeze
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    strategy:
+      matrix:
+        arm: [cold,extended]
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: original-tuple-machine
+          path: root
+      - uses: actions/download-artifact@v4
+        with:
+          name: original-tuple-freeze
+          path: expected
+      - name: Verify startup and reconstruct entire exact machine stack with no network
+        env:
+          ARM: ${{ matrix.arm }}
+        run: |
+          set -euo pipefail
+          cd root
+          if [ "$ARM" = cold ]; then rm extended.rooms; else rm cold.rooms; fi
+          python3 - <<'PY'
+          import os,json,pathlib,hashlib
+          P=pathlib.Path;r=json.loads(P("../expected/RESULT.json").read_text());a=os.environ["ARM"];v=next(x for x in r["rows"] if x["arm"]==a)
+          assert {p.name for p in P(".").iterdir()}==set(r["common"])|{a+".rooms"}
+          assert sum(p.stat().st_size for p in P(".").iterdir())==v["paid_startup_bytes"]
+          for n,h in {**r["common_sha256"],a+".rooms":v["rooms_sha256"]}.items():
+              with P(n).open("rb") as f:assert hashlib.file_digest(f,"sha256").hexdigest()==h
+          PY
+          chmod 700 play.sh
+          sudo unshare --net -- setpriv --reuid="$(id -u)" --regid="$(id -g)" --init-groups env -i PATH=/usr/bin:/bin HOME="$PWD" sh ./play.sh "$ARM" restored.tar
+          python3 - <<'PY'
+          import os,json,pathlib,hashlib,tarfile
+          P=pathlib.Path;r=json.loads(P("../expected/RESULT.json").read_text());a=os.environ["ARM"];v=next(x for x in r["rows"] if x["arm"]==a)
+          with P("restored.tar").open("rb") as f:assert hashlib.file_digest(f,"sha256").hexdigest()==v["tar_sha256"]
+          assert P("restored.tar").stat().st_size==v["tar_bytes"]
+          with tarfile.open("restored.tar","r:") as t:
+              entries=[m for m in t.getmembers() if m.isfile()]
+              assert len(entries)==len(v["members"])
+              for m in entries:
+                  n=m.name.removeprefix("./");e=v["members"][n]
+                  with t.extractfile(m) as f:assert hashlib.file_digest(f,"sha256").hexdigest()==e["sha256"] and m.size==e["bytes"]
+          v.update(status="PASS",network_isolated=True,exact_members=len(v["members"]),quant_system_bytes=r["quant_system_bytes"],source_corpus_bytes_read=0)
+          P("../verified").mkdir();P("../verified/RESULT.json").write_text(json.dumps(v,sort_keys=True,indent=2)+"\n")
+          print("TUPLE_MACHINE_ACCEPT|"+json.dumps({k:x for k,x in v.items() if k!="members"},sort_keys=True),flush=True)
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: original-tuple-play-${{ matrix.arm }}
+          path: verified/
+          retention-days: 90
