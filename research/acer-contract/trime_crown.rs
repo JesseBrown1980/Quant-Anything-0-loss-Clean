@@ -72,11 +72,27 @@ fn play(input:&str,output:&str)->io::Result<()>{
  }
  assert_eq!(r.read(&mut [0;1])?,0);assert_eq!(total,N);w.flush()?;fs::remove_dir_all("trime-scratch")?;Ok(())
 }
+// Original continuous decoder is a separate charged dependency. The route
+// is fixed once for the entire corpus, including across predictor frames.
+fn continuous_play(input:&str,output:&str)->io::Result<()>{
+ let mode=fs::read("mode.bin")?;
+ assert_eq!(mode.len(),1);assert!(mode[0]<=2);
+ fs::create_dir("trime-cont-scratch")?;
+ let status=Command::new("./decoder").args(["continuous-decode","glyph.bin","g2.bank",input,"trime-cont-scratch/routed"]).status()?;
+ assert!(status.success());
+ let mut r=BufReader::new(File::open("trime-cont-scratch/routed")?);
+ let mut w=BufWriter::new(fs::OpenOptions::new().create_new(true).write(true).open(output)?);
+ assert_eq!(route(&mut r,&mut w,mode[0],true)?,N);
+ drop(w);drop(r);
+ fs::remove_dir_all("trime-cont-scratch")?;
+ Ok(())
+}
 fn main()->io::Result<()>{
  let a=std::env::args().collect::<Vec<_>>();
  match a[1].as_str(){
   "check"=>{check();Ok(())},
   "route"|"unroute"=>{let m=a[2].parse::<u8>().unwrap();route(&mut io::stdin().lock(),&mut io::stdout().lock(),m,a[1]=="unroute")?;Ok(())},
-  "play"=>play(&a[2],&a[3]),_=>panic!("mode")
+  "play"=>play(&a[2],&a[3]),
+  "continuous-play"=>continuous_play(&a[2],&a[3]),_=>panic!("mode")
  }
 }
