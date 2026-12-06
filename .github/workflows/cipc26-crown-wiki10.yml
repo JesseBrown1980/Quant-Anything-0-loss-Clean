@@ -1,0 +1,266 @@
+name: CIPC26 four-floor Crown collective Wiki10 gated tournament
+on:
+  pull_request:
+    paths:
+      - 'contest/cipc26*'
+      - '.github/workflows/cipc26-crown-wiki10.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  prepare:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          repository: JesseBrown1980/P-NP
+          ref: f4c73fb630c38fc05628be2e6ff7a78643167867
+          path: upstream-pnp
+          persist-credentials: false
+          sparse-checkout: |
+            native/src/prism.rs
+            policy/PRISM_SOURCE_PIN.hbi
+          sparse-checkout-cone-mode: false
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          repository: JesseBrown1980/Quant-anything-0-loss
+          ref: e979ebe114f32c5b6ab9c2325e252c4b8ce28ddd
+          path: upstream-crown
+          persist-credentials: false
+          sparse-checkout: crown-codec/rust/variants/vc65.rs
+          sparse-checkout-cone-mode: false
+      - name: Compile source-pinned native integer Crown
+        run: |
+          bash contest/cipc26-build.sh
+          gh run download 47553340221 -n cipc02-core -D prior-core
+          gh run download 47559419585 -n cipc04-individual-training-receipts -D prior-all
+          python3 contest/cipc26_experiment.py keys
+          mkdir source-tools
+          mv bundle/{quant,reference,source-recovery.key.xz,wiki10.json} source-tools/
+          (cd source-tools && sha256sum * > SHA256SUMS)
+          (cd bundle && sha256sum * > SHA256SUMS)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: cipc26-runtime
+          path: bundle/
+          retention-days: 90
+      - uses: actions/upload-artifact@v4
+        with:
+          name: cipc26-source-tools
+          path: source-tools/
+          retention-days: 90
+  pilot:
+    needs: prepare
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    outputs:
+      arms: ${{ steps.screen.outputs.arms }}
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - uses: actions/download-artifact@v4
+        with:
+          name: cipc26-runtime
+          path: bundle
+      - uses: actions/download-artifact@v4
+        with:
+          name: cipc26-source-tools
+          path: source-tools
+      - name: Cold parity and four matched 10MB arms
+        id: screen
+        run: |
+          set -euo pipefail
+          (cd bundle && sha256sum -c SHA256SUMS)
+          (cd source-tools && sha256sum -c SHA256SUMS)
+          chmod +x bundle/{crown,fnl} source-tools/{quant,reference}
+          python3 contest/cipc26_experiment.py pilot
+      - uses: actions/upload-artifact@v4
+        with:
+          name: cipc26-pilot
+          path: pilot-receipt/
+          retention-days: 90
+  gate-encode:
+    needs: pilot
+    runs-on: ubuntu-24.04
+    timeout-minutes: 350
+    strategy:
+      fail-fast: false
+      matrix:
+        arm: ${{ fromJSON(needs.pilot.outputs.arms) }}
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - uses: actions/download-artifact@v4
+        with:
+          name: cipc26-runtime
+          path: bundle
+      - uses: actions/download-artifact@v4
+        with:
+          name: cipc26-source-tools
+          path: source-tools
+      - name: Encode full held-out 500MB leaf
+        run: |
+          set -euo pipefail
+          (cd bundle && sha256sum -c SHA256SUMS)
+          (cd source-tools && sha256sum -c SHA256SUMS)
+          chmod +x bundle/{crown,fnl} source-tools/quant
+          python3 contest/cipc26_experiment.py encode 19 "${{ matrix.arm }}"
+          (cd encoded && sha256sum * > SHA256SUMS)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: cipc26-archive-19-${{ matrix.arm }}
+          path: encoded/
+          retention-days: 90
+  gate-play:
+    needs: [pilot, gate-encode]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 350
+    strategy:
+      fail-fast: false
+      matrix:
+        arm: ${{ fromJSON(needs.pilot.outputs.arms) }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - uses: actions/download-artifact@v4
+        with:
+          name: cipc26-runtime
+          path: bundle
+      - uses: actions/download-artifact@v4
+        with:
+          name: cipc26-archive-19-${{ matrix.arm }}
+          path: encoded
+      - name: Independent archive-only inverse
+        run: |
+          set -euo pipefail
+          (cd bundle && sha256sum -c SHA256SUMS)
+          (cd encoded && sha256sum -c SHA256SUMS)
+          chmod +x bundle/{crown,fnl}
+          python3 contest/cipc26_experiment.py decode
+      - uses: actions/upload-artifact@v4
+        with:
+          name: cipc26-gate-receipt-${{ matrix.arm }}
+          path: verified/
+          retention-days: 90
+  decide:
+    needs: gate-play
+    runs-on: ubuntu-24.04
+    outputs:
+      matrix: ${{ steps.select.outputs.matrix }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - uses: actions/download-artifact@v4
+        with:
+          name: cipc26-pilot
+          path: pilot-receipt
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: cipc26-gate-receipt-*
+          path: gate-receipts
+      - id: select
+        name: Select only on paid 500MB results
+        run: python3 contest/cipc26_experiment.py decide
+      - uses: actions/upload-artifact@v4
+        with:
+          name: cipc26-decision
+          path: decision/
+          retention-days: 90
+  full-encode:
+    needs: decide
+    runs-on: ubuntu-24.04
+    timeout-minutes: 350
+    strategy:
+      fail-fast: false
+      max-parallel: 4
+      matrix:
+        include: ${{ fromJSON(needs.decide.outputs.matrix) }}
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - uses: actions/download-artifact@v4
+        with:
+          name: cipc26-runtime
+          path: bundle
+      - uses: actions/download-artifact@v4
+        with:
+          name: cipc26-source-tools
+          path: source-tools
+      - name: Encode authenticated ordered leaf
+        run: |
+          set -euo pipefail
+          (cd bundle && sha256sum -c SHA256SUMS)
+          (cd source-tools && sha256sum -c SHA256SUMS)
+          chmod +x bundle/{crown,fnl} source-tools/quant
+          python3 contest/cipc26_experiment.py encode "${{ matrix.part }}" "${{ matrix.arm }}"
+          (cd encoded && sha256sum * > SHA256SUMS)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: cipc26-archive-${{ matrix.part }}-${{ matrix.arm }}
+          path: encoded/
+          retention-days: 90
+  full-play:
+    needs: [decide, full-encode]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 350
+    strategy:
+      fail-fast: false
+      max-parallel: 4
+      matrix:
+        include: ${{ fromJSON(needs.decide.outputs.matrix) }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - uses: actions/download-artifact@v4
+        with:
+          name: cipc26-runtime
+          path: bundle
+      - uses: actions/download-artifact@v4
+        with:
+          name: cipc26-archive-${{ matrix.part }}-${{ matrix.arm }}
+          path: encoded
+      - name: Independent exact inverse of leaf
+        run: |
+          set -euo pipefail
+          (cd bundle && sha256sum -c SHA256SUMS)
+          (cd encoded && sha256sum -c SHA256SUMS)
+          chmod +x bundle/{crown,fnl}
+          python3 contest/cipc26_experiment.py decode
+      - uses: actions/upload-artifact@v4
+        with:
+          name: cipc26-full-receipt-${{ matrix.part }}-${{ matrix.arm }}
+          path: verified/
+          retention-days: 90
+  fanin:
+    needs: full-play
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - uses: actions/download-artifact@v4
+        with:
+          name: cipc26-decision
+          path: decision
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: cipc26-full-receipt-*
+          path: full-receipts
+      - name: Ordered exact-leaf fan-in and paid full corpus costs
+        run: |
+          cp research/acer-contract/cipc02_wiki10_manifest.json wiki10.json
+          python3 contest/cipc26_experiment.py fanin
+      - uses: actions/upload-artifact@v4
+        with:
+          name: cipc26-full-fanin
+          path: full-result/
+          retention-days: 90
