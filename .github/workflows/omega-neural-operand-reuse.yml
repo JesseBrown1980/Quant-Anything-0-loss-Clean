@@ -1,0 +1,172 @@
+name: Omega exact neural operand reuse on full enwik9 glyph census
+on:
+  push:
+    branches: [research/rainbonty-crown-replay-20261206]
+    paths: ['.github/workflows/omega-neural-operand-reuse.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Recover pinned frozen glyphs and original trained model banks
+        run: |
+          set -euo pipefail
+          mkdir -p work receipts
+          gh run download 47587277405 -n cipc16-unified-population -D population
+          (cd population && sha256sum -c SHA256SUMS)
+          test "$(stat -c %s population/glyph.bin)" = 3080
+          printf '%s  %s\n' 2eb8f14a9d19bc13decd495767367aa936e100b6ca2b79487ab37f36a19f4fae population/glyph.bin | sha256sum -c -
+          gh run download 47001690946 -n acer-all-neural-inference -D models
+          sed 's#  work/#  models/#' models/L012.sha256 | sha256sum -c -
+          test "$(git hash-object research/acer-contract/l012_rank.rs)" = 46e9838bdf9a2b05d428c94d290fc2bf9bbc8abb
+          test "$(git hash-object research/acer-contract/l4_ix_rank.rs)" = 671156e3677caa95c3773c04111324de451dff9e
+          test "$(git hash-object research/gnn-residual/gnn_fixed.rs)" = b120b81c47d2b38dc272ff5ec60fd461d8e948f7
+          test "$(git hash-object research/acer-contract/learned_glyph_sync.rs)" = 7dc2ed9da11bf9eedafdb233e77b387323fa8d05
+          test "$(git hash-object research/joined-quant/path2.rs)" = c62cf03000b6dade20362b1baacea429d281e031
+          test "$(git hash-object research/joined-quant/main.rs)" = 127df32db37bacc5ef9610bf8fd226014927c50d
+          test "$(git hash-object research/joined-quant/omega_operator_catalog.rs)" = 1535e158b21b1c2b9ece4dce84e0e9779498ec19
+          test "$(git hash-object research/acer-contract/quant8_ix_rank.rs)" = c660a29994b472823ecd625013a907040f3cfb54
+          cp research/joined-quant/{path2.rs,omega_operator_catalog.rs} work/
+          cp research/gnn-residual/gnn_fixed.rs research/acer-contract/l4_ix_rank.rs work/
+          cp research/acer-contract/l012_rank.rs work/direct.rs
+          python3 - <<'PY'
+          from pathlib import Path
+          s=Path('work/direct.rs').read_text()
+          a=''' fn score(&self,a:&[i64],b:&[i64])->i128{
+            let h0=relu(self.c1.run(a));let h1=relu(self.c1.run(&mix(a,b)));
+            let mut z=self.c2.run(&h0);z.extend(self.c2.run(&mix(&h0,&h1)));'''
+          # Match exact original indentation, then change only the independent left branch.
+          a=a.replace('\n  ', '\n')
+          a=' fn score(&self,a:&[i64],b:&[i64])->i128{\n  let h0=relu(self.c1.run(a));let h1=relu(self.c1.run(&mix(a,b)));\n  let mut z=self.c2.run(&h0);z.extend(self.c2.run(&mix(&h0,&h1)));'
+          b=''' fn score(&self,a:&[i64],b:&[i64],cache:&mut std::collections::BTreeMap<[i64;6],(Vec<i64>,Vec<i64>)>)->i128{
+            let key:[i64;6]=a.try_into().expect("left features");
+            let (h0,z0)=cache.entry(key).or_insert_with(||{
+              let h=relu(self.c1.run(a));let z=self.c2.run(&h);(h,z)
+            });
+            let h1=relu(self.c1.run(&mix(a,b)));
+            let mut z=z0.clone();z.extend(self.c2.run(&mix(h0,&h1)));'''
+          assert s.count(a)==1
+          s=s.replace(a,b)
+          a=' for line in io::stdin().lock().lines(){'
+          assert s.count(a)==1
+          s=s.replace(a,' let mut caches=vec![std::collections::BTreeMap::new();models.len()];let mut requests=0u64;\n'+a)
+          a='models.iter().map(|m|m.score(&a[..6],&a[6..]).to_string())'
+          assert s.count(a)==1
+          s=s.replace(a,'models.iter().zip(&mut caches).map(|(m,c)|m.score(&a[..6],&a[6..],c).to_string())')
+          a='  println!("{}",scores.join(" "));'
+          s=s.replace(a,a+'requests+=1;')
+          a=' Ok(())\n}'
+          assert s.count(a)==1
+          s=s.replace(a,' eprintln!("NEURAL_REUSE|requests={requests}|models={}|left_evaluations={}|left_layers_avoided={}|json=0",models.len(),caches.iter().map(|c|c.len() as u64).sum::<u64>(),2*(requests*models.len() as u64-caches.iter().map(|c|c.len() as u64).sum::<u64>()));\n'+a)
+          Path('work/factored.rs').write_text(s)
+          g=Path('research/acer-contract/learned_glyph_sync.rs').read_text().split('fn glyph_run(',1)[0]
+          census=r'''
+          fn main()->io::Result<()>{
+              let a:Vec<String>=std::env::args().collect();
+              let mut dict=GlyphDict::load(&a[1])?;
+              assert_eq!(dict.exp.len(),1024);
+              eprintln!("GLYPH_BIND|sha256={}|json=0",path2::hex_lower(&dict.hash));
+              let mut r=std::io::BufReader::new(std::fs::File::open(&a[2])?);
+              let mut counts=vec![0u64;1024*1024];
+              let mut raw=0u64;let mut tokens=0u64;let mut frames=0u64;
+              let mut b=vec![0u8;W];
+              loop{
+                  let mut n=0;
+                  while n<W{let k=r.read(&mut b[n..])?;if k==0{break;}n+=k;}
+                  if n==0{break;}
+                  let ids=dict.tokenize(&b[..n]);
+                  let mut back=Vec::with_capacity(n);
+                  for &id in &ids{back.extend_from_slice(&dict.exp[usize::from(id)]);}
+                  assert_eq!(back,&b[..n]);
+                  for p in ids.windows(2){counts[usize::from(p[0])*1024+usize::from(p[1])]+=1;}
+                  raw+=n as u64;tokens+=ids.len() as u64;frames+=1;
+              }
+              assert_eq!(raw,1_000_000_000);
+              assert_eq!(counts.iter().sum::<u64>(),tokens-frames);
+              let mut rows:Vec<_>=counts.iter().enumerate().filter(|(_,v)|**v>=8).map(|(i,&v)|(i,v)).collect();
+              rows.sort_unstable_by_key(|&(i,v)|(Reverse(v),i));
+              let eligible=rows.len();rows.truncate(8192);
+              let mut out=std::io::BufWriter::new(std::fs::File::create(&a[3])?);
+              for (i,n) in &rows{
+                  let l=&dict.exp[i/1024];let r=&dict.exp[i%1024];
+                  writeln!(out,"{} {} {} {} {}",i/1024,i%1024,n,path2::hex_lower(l),path2::hex_lower(r))?;
+              }
+              out.flush()?;
+              println!("GLYPH_CENSUS|raw={raw}|tokens={tokens}|frames={frames}|pairs={}|eligible={eligible}|ranked={}|all_frames_inverse=EXACT|scope=BASE_1024_FROZEN_GLYPHS|json=0",counts.iter().filter(|&&v|v>0).count(),rows.len());
+              Ok(())
+          }
+          '''
+          Path('work/census.rs').write_text('#![forbid(unsafe_code)]\n#[allow(dead_code)] mod path2;\nuse std::io::{self,Read,Write};\nuse path2::sha256;\nconst W:usize=65520;\nfn bad()->io::Error{io::Error::new(io::ErrorKind::InvalidData,"glyph")}\n'+g+census)
+          q=Path('research/joined-quant/main.rs').read_text().replace('fn main()->io::Result<()>','fn joined_main()->io::Result<()>',1)
+          Path('work/quant.rs').write_text(q+Path('research/acer-contract/quant8_ix_rank.rs').read_text())
+          PY
+          diff -u work/direct.rs work/factored.rs > receipts/NEURAL.diff || test "$?" = 1
+          rustup toolchain install 1.81.0 --profile minimal --component clippy
+          for f in direct factored census l4_ix_rank quant; do
+            rustup run 1.81.0 clippy-driver --edition=2021 -O -F unsafe_code -F clippy::float_arithmetic -F clippy::float_cmp -F clippy::cast_precision_loss "work/$f.rs" -o "work/$f"
+          done
+      - name: Scan all enwik9 with original glyph tokenizer and verify expansion
+        run: |
+          set -euo pipefail
+          curl -fL --retry 3 https://mattmahoney.net/dc/enwik9.zip -o enwik9.zip
+          unzip -p enwik9.zip enwik9 > enwik9
+          printf '%s  %s\n' 159b85351e5f76e60cbe32e04c677847a9ecba3adc79addab6f4c6c7aa3744bc enwik9 | sha256sum -c -
+          work/census population/glyph.bin enwik9 work/pairs.txt | tee receipts/CENSUS.hbp
+          python3 - <<'PY'
+          from pathlib import Path
+          import hashlib
+          rows=[l.split() for l in Path('work/pairs.txt').read_text().splitlines()]
+          assert 1<=len(rows)<=8192
+          with open('work/l012.in','w') as f,open('work/l4.in','w') as g,open('work/quant.in','w') as q:
+              for i,j,n,a,b in rows:
+                  aa,bb=bytes.fromhex(a),bytes.fromhex(b)
+                  assert aa and bb and len(aa)+len(bb)<=65520
+                  x,y=hashlib.sha256(aa).digest(),hashlib.sha256(bb).digest()
+                  f.write(' '.join(str(v*65536//255) for v in x[:6]+y[:6])+'\n')
+                  g.write(x.hex()+' '+y.hex()+'\n')
+                  q.write(a+' '+b+'\n')
+          PY
+          rm enwik9 enwik9.zip
+      - name: Compare original and factored native inference with exact output checks
+        run: |
+          set -euo pipefail
+          mapfile -t l012 < <(find models/weights -maxdepth 1 -name '*.q16' ! -name 'gslgnn*' | sort)
+          mapfile -t l4 < <(find models/weights -maxdepth 1 -name 'gslgnn*.q16' | sort)
+          test "${#l012[@]}" = 7
+          test "${#l4[@]}" = 2
+          for mode in direct factored factored direct; do
+            /usr/bin/time -f "$mode|elapsed=%e|rss_kib=%M" -a -o receipts/TIME.txt "work/$mode" "${l012[@]}" < work/l012.in > "work/$mode.out" 2>> receipts/REUSE.hbp
+            if [ -f work/direct.out ] && [ -f work/factored.out ]; then cmp work/direct.out work/factored.out; fi
+          done
+          work/l4_ix_rank "${l4[@]}" < work/l4.in > work/l4.out
+          work/quant < work/quant.in > work/quant.out
+          python3 - <<'PY'
+          from pathlib import Path
+          import hashlib
+          rows=Path('work/pairs.txt').read_text().splitlines()
+          a=Path('work/direct.out').read_text().splitlines();b=Path('work/factored.out').read_text().splitlines()
+          l4=Path('work/l4.out').read_text().splitlines();q=Path('work/quant.out').read_text().splitlines()
+          assert a==b and len(a)==len(l4)==len(q)==len(rows)
+          assert all(len(x.split())==7 for x in a) and all(len(x.split())==2 for x in l4)
+          assert all(len(x.split())==4 and x.split()[-1]=='3200' for x in q)
+          # Same full vector for each candidate implies all deterministic
+          # pool-relative ranks and tie-breaks are preserved.
+          h=hashlib.sha256()
+          for r,x,y,z in zip(rows,a,l4,q):h.update((r+'|'+x+'|'+y+'|'+z+'\n').encode())
+          line=f'NEURAL_OMEGA|status=PASS|ranked_pairs={len(rows)}|l012_models=7|l4_models=2|quant8=ORIGINAL|score_vectors_exact=1|combined_sha256={h.hexdigest()}|full_corpus_census=1|new_bank_admission=NOT_EXECUTED|full_archive=NOT_EXECUTED|json=0'
+          print(line);Path('receipts/ACCEPT.hbp').write_text(line+'\n')
+          PY
+          cat receipts/REUSE.hbp receipts/TIME.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: omega-neural-operand-reuse-receipts
+          path: receipts/
