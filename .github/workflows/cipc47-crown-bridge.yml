@@ -1,0 +1,27 @@
+name: CIPC47 Crown phase interface bridge
+on:
+  push:
+    branches: [research/rainbonty-crown-replay-20261206]
+    paths: ['.github/workflows/cipc47-crown-bridge.yml','research/acer-contract/cipc47_crown_bridge.rs']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Verify bounded exact phase quotient with original Rust constraint
+        run: |
+          set -euo pipefail
+          mkdir receipts
+          rustup toolchain install 1.81.0 --profile minimal --component clippy
+          rustup run 1.81.0 clippy-driver --edition=2021 -O -D warnings -F unsafe_code -F clippy::float_arithmetic -F clippy::float_cmp -F clippy::cast_precision_loss research/acer-contract/cipc47_crown_bridge.rs -o bridge
+          ./bridge | tee receipts/ACCEPT.hbp
+          grep -F 'CIPC47_CROWN_BRIDGE|status=PASS|rows=64|nonzero_classes=21|ordered_pair_checks=4096|incompatible_equal_masks=810|weighted_coefficients=243' receipts/ACCEPT.hbp
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: cipc47-crown-bridge-receipt
+          path: receipts/
