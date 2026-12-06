@@ -1,0 +1,136 @@
+name: Collective of five Crowns matched glyph admission
+on:
+  push:
+    branches: [research/rainbonty-crown-replay-20261206]
+    paths: ['.github/workflows/collective-five-crowns-full.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  encode:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 350
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 36f668452253f81e69eb8a7c7a29bf7a50d7da56
+          persist-credentials: false
+      - name: Authenticate unchanged original Crown sources and build collective
+        run: |
+          set -euo pipefail
+          mkdir original work root receipts
+          base='https://raw.githubusercontent.com/JesseBrown1980/With-Felipe-Miguel-Olimpio-da-Cruz-as-The-omega-and-Aether.../b793c6a294d5d12776bc371932e9ee29021c3cae/pump/cm3ti/rust'
+          while read -r name path blob; do
+            curl -fL --retry 5 "$base/$path" -o "original/$name.rs"
+            test "$(git hash-object "original/$name.rs")" = "$blob"
+          done <<'PINS'
+          vc65 variants/vc65.rs 308f0aa08d248add9bd8211159fb60c5295c0283
+          vc28m variants/vc28m.rs af02e1a69fdfb8af1b3dc76f8537a8d46789c931
+          rainbow24 variants/v8_r24.rs 9c5a854b174d716bf5d2e69569149b2443ad483e
+          stack1g cm3ti_stack_1g.rs f7f50cf61bafacd1e32639b68b60693699ab03ba
+          PINS
+          sha256sum original/*.rs > receipts/SOURCE.sha256
+          python3 research/acer-contract/build_collective_of_crowns.py
+          gh run download 47587277405 -n cipc16-unified-population -D population
+          (cd population && sha256sum -c SHA256SUMS)
+          cp population/{glyph.bin,g2.bank} work/
+          printf '%s\n' '2eb8f14a9d19bc13decd495767367aa936e100b6ca2b79487ab37f36a19f4fae  work/glyph.bin' '0e939bbf71b9c72b22a387e730b847913acc8b72323c5078170b8be28aa073e3  work/g2.bank' | sha256sum -c -
+          cp research/acer-contract/collective_five_crowns.rs work/main.rs
+          sha256sum work/*.rs > receipts/GENERATED.sha256
+          rustup toolchain install 1.81.0 --profile minimal --component clippy
+          rustup run 1.81.0 clippy-driver --edition=2021 -O -C strip=symbols -C panic=abort -F unsafe_code -F clippy::float_arithmetic -F clippy::float_cmp -F clippy::cast_precision_loss work/main.rs -o root/player
+          free -b | tee receipts/MEMORY.txt
+          cat /sys/fs/cgroup/memory.max >> receipts/MEMORY.txt || true
+      - name: Full continuous four-expert funnel and independent parent wire controls
+        run: |
+          set -euo pipefail
+          for name in vc65 vc28m rainbow24 stack1g; do
+            gh run download 47675399934 -n "crown-freeze-$name" -D "control-$name"
+            test "$(grep -c '  archive$' "control-$name/ROOT.sha256")" = 1
+          done
+          curl -fL --retry 5 https://mattmahoney.net/dc/enwik9.zip -o enwik9.zip
+          unzip -p enwik9.zip enwik9 > enwik9
+          test "$(stat -c %s enwik9)" = 1000000000
+          printf '%s  %s\n' 159b85351e5f76e60cbe32e04c677847a9ecba3adc79addab6f4c6c7aa3744bc enwik9 | sha256sum -c -
+          rm enwik9.zip
+          /usr/bin/time -v -o receipts/ENC.time ./root/player encode enwik9 | tee receipts/FUSION.hbp
+          for name in vc65 vc28m rainbow24 stack1g; do
+            sed -n "s/  archive$/  $name.arc/p" "control-$name/ROOT.sha256" | sha256sum -c -
+            printf 'PARENT_WIRE|crown=%s|exact=1|bytes=%s|json=0\n' "$name" "$(stat -c %s "$name.arc")" | tee -a receipts/PARENTS.hbp
+            rm "$name.arc"
+          done
+          rm enwik9
+          for mode in 0 1 2 3; do
+            paid=$(($(stat -c %s "candidate-$mode.arc")+$(stat -c %s root/player)))
+            printf 'COLLECTIVE_CANDIDATE|mode=%s|paid=%s|bpc_numerator=%s|bpc_denominator=1000000000|json=0\n' "$mode" "$paid" "$((8*paid))" | tee -a receipts/CANDIDATES.hbp
+          done
+          for seats in 4 5; do
+            first=$((2*(seats-4)))
+            second=$((first+1))
+            winner=$first
+            if [ "$(stat -c %s candidate-$second.arc)" -lt "$(stat -c %s candidate-$first.arc)" ]; then winner=$second; fi
+            mkdir "root-$seats"
+            cp root/player "root-$seats/player"
+            mv "candidate-$winner.arc" "root-$seats/archive"
+            (cd "root-$seats" && sha256sum player archive) > "receipts/ROOT-$seats.sha256"
+            paid=$(($(stat -c %s "root-$seats/player")+$(stat -c %s "root-$seats/archive")))
+            printf 'GLYPH_COLLECTIVE_FREEZE|seats=%s|mode=%s|raw=1000000000|paid=%s|bpc_numerator=%s|bpc_denominator=1000000000|parents_exact=4|json=0\n' "$seats" "$winner" "$paid" "$((8*paid))" | tee "receipts/FREEZE-$seats.hbp"
+          done
+          rm -f candidate-*.arc
+      - uses: actions/upload-artifact@v4
+        with:
+          name: collective-glyph-four-root
+          path: root-4/
+          compression-level: 0
+      - uses: actions/upload-artifact@v4
+        with:
+          name: collective-glyph-five-root
+          path: root-5/
+          compression-level: 0
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: collective-glyph-freeze
+          path: receipts/
+  play:
+    needs: encode
+    runs-on: ubuntu-24.04
+    timeout-minutes: 350
+    strategy:
+      fail-fast: false
+      matrix:
+        seats: [four,five]
+    env:
+      SEATS: ${{ matrix.seats }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: collective-glyph-${{ matrix.seats }}-root
+          path: root
+      - uses: actions/download-artifact@v4
+        with:
+          name: collective-glyph-freeze
+          path: receipts
+      - name: Independent offline collective PLAY, without original corpus or parent archives
+        run: |
+          set -euo pipefail
+          cd root
+          test "$(find . -maxdepth 1 -type f | wc -l)" = 2
+          if [ "$SEATS" = four ]; then n=4; else n=5; fi
+          sha256sum -c "../receipts/ROOT-$n.sha256"
+          chmod 700 player
+          sudo unshare --net -- setpriv --reuid="$(id -u)" --regid="$(id -g)" --init-groups env -i PATH=/usr/bin:/bin HOME="$PWD" /usr/bin/time -v -o ../receipts/PLAY.time ./player decode archive restored | tee ../receipts/PLAY.hbp
+          test "$(stat -c %s restored)" = 1000000000
+          printf '%s  %s\n' 159b85351e5f76e60cbe32e04c677847a9ecba3adc79addab6f4c6c7aa3744bc restored | sha256sum -c -
+          rm restored
+          cat "../receipts/FREEZE-$n.hbp" ../receipts/CANDIDATES.hbp ../receipts/PARENTS.hbp
+          printf 'GLYPH_COLLECTIVE_ACCEPT|status=PASS|raw=1000000000|experts=%s|parents_exact=4|network_isolated=1|training_read=0|json=0\n' "$n" | tee "../receipts/ACCEPT-$n.hbp"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: collective-glyph-accept-${{ matrix.seats }}
+          path: receipts/
