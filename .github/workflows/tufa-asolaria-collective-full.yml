@@ -1,0 +1,252 @@
+name: Tufa Asolaria vocabulary collective full enwik9
+on:
+  push:
+    branches: [research/rainbonty-crown-replay-20261206]
+    paths: ['.github/workflows/tufa-asolaria-collective-full.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  encode:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 350
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 6b95c7462a4f92aafbfa0d09ac5ba771c508937b
+          persist-credentials: false
+      - name: Rebuild source pinned CIPC16 codec
+        run: |
+          set -euo pipefail
+          gh run download 47001690946 -n acer-all-neural-inference -D models
+          sed 's#  work/#  models/#' models/L012.sha256 | sha256sum -c -
+          test "$(git hash-object research/gnn-residual/gnn_fixed.rs)" = b120b81c47d2b38dc272ff5ec60fd461d8e948f7
+          rustup toolchain install 1.81.0 --profile minimal --component clippy
+          rustup run 1.81.0 clippy-driver --edition=2021 -O -F unsafe_code -F clippy::float_arithmetic -F clippy::float_cmp -F clippy::cast_precision_loss research/acer-contract/l012_rank.rs -o l012-rank
+          mkdir -p neural-src
+          cp research/gnn-residual/gnn_fixed.rs research/acer-contract/l4_ix_rank.rs neural-src/
+          rustup run 1.81.0 clippy-driver --edition=2021 -O -F unsafe_code -F clippy::float_arithmetic -F clippy::float_cmp -F clippy::cast_precision_loss neural-src/l4_ix_rank.rs -o l4-ix-rank
+          test "$(git hash-object research/joined-quant/main.rs)" = 127df32db37bacc5ef9610bf8fd226014927c50d
+          test "$(git hash-object research/joined-quant/path2.rs)" = c62cf03000b6dade20362b1baacea429d281e031
+          test "$(git hash-object research/joined-quant/omega_operator_catalog.rs)" = 1535e158b21b1c2b9ece4dce84e0e9779498ec19
+          mkdir -p quant-src
+          cp research/joined-quant/{path2.rs,omega_operator_catalog.rs} quant-src/
+          sed 's/^fn main()/fn joined_main()/' research/joined-quant/main.rs > quant-src/quant8.rs
+          cat research/acer-contract/quant8_ix_rank.rs >> quant-src/quant8.rs
+          rustup run 1.81.0 clippy-driver --edition=2021 -O -F unsafe_code -F clippy::float_arithmetic -F clippy::float_cmp -F clippy::cast_precision_loss quant-src/quant8.rs -o quant8-ix-rank
+          mkdir work
+          test "$(git hash-object research/acer-contract/context_mixer.rs)" = 85ef4d15f084896661076044dbc625decc952d4d
+          test "$(git hash-object research/acer-contract/learned_glyph_sync.rs)" = 7dc2ed9da11bf9eedafdb233e77b387323fa8d05
+          test "$(git hash-object research/acer-contract/ix_chain.rs)" = fce9b6223d7828f531e365a83e07dddf9e04e720
+          test "$(git hash-object rust/src/main.rs)" = c836e8f0fc478d641c9fee00f38b5be6d5ba20c4
+          test "$(git hash-object research/joined-quant/path2.rs)" = c62cf03000b6dade20362b1baacea429d281e031
+          rustup toolchain install 1.81.0 --profile minimal --component clippy
+          cp rust/src/main.rs work/room_core.rs
+          cat research/acer-contract/sync_range.rs >> work/room_core.rs
+          cp research/joined-quant/path2.rs work/
+          sed 's/^fn main()/fn previous_sync_main()/' research/acer-contract/sync_online.rs > work/ix.rs
+          python3 research/acer-contract/ix_build.py
+          python3 research/acer-contract/wide_live_learning.py build
+          rustup run 1.81.0 clippy-driver --edition=2021 -O -C strip=symbols -F unsafe_code -F clippy::float_arithmetic -F clippy::float_cmp -F clippy::cast_precision_loss work/ix-wide-live.rs -o work/ix-wide-live
+          rustup run 1.81.0 clippy-driver --edition=2021 -O -C strip=symbols -F unsafe_code -F clippy::float_arithmetic -F clippy::float_cmp -F clippy::cast_precision_loss work/ix-wide-pack.rs -o work/ix-wide-pack
+      - name: Build warm live learner and independent playback
+        run: |
+          set -euo pipefail
+          python3 research/acer-contract/cipc10_build.py
+          rustup run 1.81.0 clippy-driver --edition=2021 -O -C strip=symbols -F unsafe_code -F clippy::float_arithmetic -F clippy::float_cmp -F clippy::cast_precision_loss work/ix-warm-live.rs -o work/ix-warm-live
+          rustup run 1.81.0 clippy-driver --edition=2021 -O -C strip=symbols -F unsafe_code -F clippy::float_arithmetic -F clippy::float_cmp -F clippy::cast_precision_loss work/ix-warm-play.rs -o work/ix-warm-play
+      - uses: actions/checkout@v4
+        with:
+          ref: e8e2be6e4085b631c0f98070d23eaae0c53d75bd
+          path: overlay
+          persist-credentials: false
+      - name: Attach existing continuous codec without changing predictor or glyph bank
+        run: |
+          set -euo pipefail
+          mkdir root receipts
+          test "$(git hash-object overlay/research/acer-contract/collective_continuous.rs)" = 2e5a7c1b196ad4db46ce321ef34cc7cafa5c7437
+          python3 - <<'PY'
+          from pathlib import Path
+          s=Path('work/ix-warm-play.rs').read_text()
+          marker=' if a.len()==6&&a[1].starts_with("delta-"){'
+          assert s.count(marker)==1
+          s=s.replace(marker,' if a.len()==6&&a[1].starts_with("continuous-"){return cont_cli(&a[1],&a[2],&a[3],&a[4],&a[5]);}\n'+marker)
+          s+='\n'+Path('overlay/research/acer-contract/collective_continuous.rs').read_text()
+          Path('work/continuous.rs').write_text(s)
+          # Expose the existing streaming SHA helper to its parent module.
+          # Visibility only; the hash implementation is unchanged.
+          p=Path('work/room_core.rs');t=p.read_text()
+          a=t.index('struct Sha256 {');b=t.index('fn sha_of_file(',a)
+          h=t[a:b]
+          for old,new in [('struct Sha256 {','pub(super) struct Sha256 {'),('    fn new()','    pub(super) fn new()'),('    fn update(','    pub(super) fn update('),('    fn hex(','    pub(super) fn hex(')]:
+              assert h.count(old)==1;h=h.replace(old,new)
+          p.write_text(t[:a]+h+t[b:])
+          PY
+          rustup run 1.81.0 clippy-driver --edition=2021 -O -C strip=symbols -F unsafe_code -F clippy::float_arithmetic -F clippy::float_cmp -F clippy::cast_precision_loss work/continuous.rs -o root/decoder
+          gh run download 47587277405 -n cipc16-unified-population -D population
+          (cd population && sha256sum -c SHA256SUMS)
+          cp population/{glyph.bin,g2.bank} root/
+          printf '%s\n' '2eb8f14a9d19bc13decd495767367aa936e100b6ca2b79487ab37f36a19f4fae  root/glyph.bin' '0e939bbf71b9c72b22a387e730b847913acc8b72323c5078170b8be28aa073e3  root/g2.bank' | sha256sum -c -
+      - uses: actions/checkout@v4
+        with:
+          ref: 0cb7d0ff1b656419ba27ebfc3a25ffd8affde280
+          path: causal-src
+          persist-credentials: false
+      - name: Compile causal glyph expert with authenticated original expansion bank
+        run: |
+          set -euo pipefail
+          test "$(git hash-object causal-src/research/acer-contract/causal_glyph_expert.rs)" = 9296f1fe0f43066f46dbd675430ef2f4355ded2e
+          git clone --quiet https://github.com/Tufalabs/tufazip.git tufa
+          git -C tufa checkout --quiet --detach 51e3f68b2df4977fdb61d08af129899f49f1153e
+          test "$(git hash-object tufa/preprocess.c)" = eaa7e01eed3d8d134765c332127eb93173d1af38
+          test "$(git hash-object tufa/nn.py)" = c687ae5d3012301f02d70a6c9d7c246b2bc776e5
+          printf '%s\n' 'a63e517783e84a778f3f08c1f2321f3e2035e64d34c8e9206f03591460e44629  tufa/enwik9.voc' 'e94c089f8eb985a87307dca3a7702385fcaccd14d95743811f8788f7da24448d  tufa/weights.bin' | tee receipts/TUFA.sha256 | sha256sum -c -
+          cp tufa/enwik9.voc work/tufa.voc
+          cp tufa/{LICENSE,NOTICE} receipts/
+          gcc -O3 -DCONFIG_VERSION='"tufazip v2"' tufa/preprocess.c -lm -o tufa-preprocess
+          python3 - <<'PY'
+          from pathlib import Path
+          import json,struct,math,hashlib
+          b=Path('tufa/weights.bin').read_bytes()
+          assert b[:4]==b'QPI1' and len(b)==4334741
+          n=struct.unpack_from('<Q',b,4)[0];m=json.loads(b[12:12+n])
+          off=12+n;names=set();counts={}
+          for e in m['entries']:
+              name=e['name'];assert name not in names;names.add(name)
+              shape=e['shape'];count=math.prod(shape);bits=e['bits']
+              assert bits in (1,2,4,8,16) and all(x>0 for x in shape)
+              assert e['value_bytes']==(count*bits+7)//8
+              sc=(shape[0] if len(shape)>=2 else 1) if bits<16 else 0
+              assert e['scale_count']==sc and e['scale_bytes']==2*sc
+              off+=e['value_bytes']+e['scale_bytes'];counts[bits]=counts.get(bits,0)+count
+          assert off==len(b)
+          print('TUFA_WEIGHT_LAYOUT|status=PASS|tensors=%d|values=%d|archive_bytes=%d|integer_structure_only=1|neural_inference=0|json=0'%(len(names),sum(counts.values()),len(b)))
+          Path('receipts/TUFA-WEIGHT-LAYOUT.json').write_text(json.dumps(m,sort_keys=True,indent=2))
+          with Path('receipts/TUFA-WEIGHT-COUNTS.hbp').open('w') as f:
+              for bits,count in sorted(counts.items()):f.write(f'bits={bits}|values={count}\n')
+          PY
+          python3 - <<'PY'
+          from pathlib import Path
+          s=Path('work/continuous.rs').read_text()
+          a=' let mut dict=GlyphDict::load(&a[2])?;'
+          assert s.count(a)==1
+          s=s.replace(a,' if a.len()==6&&a[1].starts_with("glyph-causal-"){return causal_glyph_cli(&a[1],&a[2],&a[3],&a[4],&a[5]);}\n'+a)
+          a=' let mut dict=GlyphDict::load(&a[2])?;'
+          assert s.count(a)==1
+          s=s.replace(a,' if a.len()==5&&a[1]=="tufa-oracle"{return tufa_oracle_cli(&a[2],&a[3],&a[4]);}\n'+a)
+          g=Path('causal-src/research/acer-contract/causal_glyph_expert.rs').read_text()
+          def change(a,b):
+              global g
+              assert g.count(a)==1,(a,g.count(a))
+              g=g.replace(a,b)
+          change('b"TRIGLY01"','b"TUFCOL01"')
+          change('mode=="glyph-causal-seeded"||mode=="glyph-causal-cold"','matches!(mode,"glyph-causal-asolaria"|"glyph-causal-tufa"|"glyph-causal-joint")')
+          change('let seed=mode=="glyph-causal-seeded";','let seed=match mode{"glyph-causal-asolaria"=>0u8,"glyph-causal-tufa"=>1u8,_=>2u8};')
+          assert g.count('u8::from(seed)')==2
+          g=g.replace('u8::from(seed)','seed')
+          change('if s>1||','if s>2||')
+          change('(s==1,n,cont_take::<32>(&mut r)?)','(s,n,cont_take::<32>(&mut r)?)')
+          change('let mut m=CausalGlyphExpert::new(&bank.exp,seed);','''let words=tufa_words(include_bytes!("tufa.voc"));
+           let mut exp=if seed==0{bank.exp.clone()}else{tufa_expansions(&words)};
+           if seed==2{exp.extend(bank.exp.iter().cloned());exp.sort();exp.dedup();}
+           let mut m=CausalGlyphExpert::new(&exp,true);''')
+          change('seeded={}','teacher={}')
+          s+='\n'+g+'\n'+Path('causal-src/research/acer-contract/tufa_transducer.rs').read_text()
+          Path('work/causal.rs').write_text(s)
+          PY
+          rustup run 1.81.0 clippy-driver --edition=2021 -O -C strip=symbols -F unsafe_code -F clippy::float_arithmetic -F clippy::float_cmp -F clippy::cast_precision_loss work/causal.rs -o root/decoder
+          python3 - <<'PY'
+          from pathlib import Path
+          import struct,random
+          n=sum(bool(x) for x in Path('tufa/enwik9.voc').read_bytes().split(b'\n'))
+          assert n in (4096,4097)
+          ids=list(range(n));rng=random.Random(1111)
+          with Path('oracle.tokens').open('wb') as f:
+              for _ in range(27):
+                  rng.shuffle(ids)
+                  f.write(b''.join(struct.pack('>H',i) for i in ids))
+          PY
+          ./tufa-preprocess d tufa/enwik9.voc oracle.tokens oracle.c
+          ./root/decoder tufa-oracle tufa/enwik9.voc oracle.tokens oracle.rust | tee receipts/TUFA-TRANSLATOR.hbp
+          cmp oracle.c oracle.rust
+          sha256sum oracle.tokens oracle.c oracle.rust > receipts/TUFA-ORACLE.sha256
+          (cd root && sha256sum decoder glyph.bin g2.bank) > receipts/MACHINERY.sha256
+      - name: Full corpus matched causal expert experiment
+        run: |
+          set -euo pipefail
+          curl -fL --retry 5 https://mattmahoney.net/dc/enwik9.zip -o enwik9.zip
+          unzip -p enwik9.zip enwik9 > enwik9
+          test "$(stat -c %s enwik9)" = 1000000000
+          printf '%s  %s\n' 159b85351e5f76e60cbe32e04c677847a9ecba3adc79addab6f4c6c7aa3744bc enwik9 | sha256sum -c -
+          rm enwik9.zip
+          for mode in asolaria tufa joint; do
+            mkdir "result-$mode"
+            cp root/{decoder,glyph.bin,g2.bank} "result-$mode/"
+            /usr/bin/time -v -o "receipts/ENC-$mode.time" ./root/decoder "glyph-causal-$mode" root/glyph.bin root/g2.bank enwik9 "result-$mode/archive" | tee "receipts/ENC-$mode.hbp"
+            (cd "result-$mode" && sha256sum decoder glyph.bin g2.bank archive) > "receipts/ROOT-$mode.sha256"
+            paid=$(($(stat -c %s "result-$mode/decoder")+$(stat -c %s "result-$mode/glyph.bin")+$(stat -c %s "result-$mode/g2.bank")+$(stat -c %s "result-$mode/archive")))
+            printf 'TUFA_COLLECTIVE_FREEZE|mode=%s|paid=%s|raw=1000000000|bpc_numerator=%s|bpc_denominator=1000000000|json=0\n' "$mode" "$paid" "$((8*paid))" | tee "receipts/FREEZE-$mode.hbp"
+          done
+          rm enwik9
+      - uses: actions/upload-artifact@v4
+        with:
+          name: tufa-collective-asolaria-root
+          path: result-asolaria/
+          compression-level: 0
+      - uses: actions/upload-artifact@v4
+        with:
+          name: tufa-collective-tufa-root
+          path: result-tufa/
+          compression-level: 0
+      - uses: actions/upload-artifact@v4
+        with:
+          name: tufa-collective-joint-root
+          path: result-joint/
+          compression-level: 0
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: tufa-collective-freeze
+          path: receipts/
+  play:
+    needs: encode
+    runs-on: ubuntu-24.04
+    timeout-minutes: 350
+    strategy:
+      fail-fast: false
+      matrix:
+        mode: [asolaria,tufa,joint]
+    env:
+      MODE: ${{ matrix.mode }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: tufa-collective-${{ matrix.mode }}-root
+          path: root
+      - uses: actions/download-artifact@v4
+        with:
+          name: tufa-collective-freeze
+          path: receipts
+      - name: Independent full corpus causal replay
+        run: |
+          set -euo pipefail
+          cd root
+          test "$(find . -maxdepth 1 -type f | wc -l)" = 4
+          sha256sum -c "../receipts/ROOT-$MODE.sha256"
+          chmod 700 decoder
+          sudo unshare --net -- setpriv --reuid="$(id -u)" --regid="$(id -g)" --init-groups env -i PATH=/usr/bin:/bin HOME="$PWD" /usr/bin/time -v -o "../receipts/PLAY-$MODE.time" ./decoder glyph-causal-decode glyph.bin g2.bank archive restored | tee "../receipts/PLAY-$MODE.hbp"
+          cmp "../receipts/ENC-$MODE.hbp" "../receipts/PLAY-$MODE.hbp"
+          test "$(stat -c %s restored)" = 1000000000
+          printf '%s  %s\n' 159b85351e5f76e60cbe32e04c677847a9ecba3adc79addab6f4c6c7aa3744bc restored | sha256sum -c -
+          rm restored
+          cat "../receipts/FREEZE-$MODE.hbp"
+          printf 'TUFA_COLLECTIVE_ACCEPT|status=PASS|mode=%s|raw=1000000000|state_exact=1|network_isolated=1|lookahead=0|json=0\n' "$MODE" | tee "../receipts/ACCEPT-$MODE.hbp"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: tufa-collective-accept-${{ matrix.mode }}
+          path: receipts/
