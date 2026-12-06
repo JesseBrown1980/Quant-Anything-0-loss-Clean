@@ -1,0 +1,111 @@
+name: CIPC27 full three-population exact count freezes
+on:
+  pull_request:
+    paths:
+      - 'contest/cipc27*'
+      - '.github/workflows/cipc27-full-populations.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  populations:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 350
+    strategy:
+      fail-fast: false
+      matrix:
+        arm: [W,A]
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Compile exact 64-bit count engine
+        run: |
+          set -euo pipefail
+          rustup toolchain install 1.81.0 --profile minimal --component clippy
+          rustup run 1.81.0 clippy-driver --edition=2021 -O -F unsafe_code -F clippy::float_arithmetic -F clippy::float_cmp -F clippy::cast_precision_loss contest/cipc27_counts.rs -o counter
+      - name: Authenticate frozen source manifests
+        run: |
+          set -euo pipefail
+          if [ "${{ matrix.arm }}" = W ]; then
+            gh run download 47597452876 -n cipc26-source-tools -D source-tools
+            (cd source-tools && sha256sum -c SHA256SUMS)
+            chmod +x source-tools/quant
+          else
+            gh run download 47558141183 -n cipc03-inventory -D expanded-inventory
+            gh run download 47559419585 -n cipc04-individual-training-receipts -D accepted-all
+            (cd expanded-inventory && sha256sum -c SHA256SUMS)
+            (cd accepted-all && sha256sum -c SHA256SUMS)
+          fi
+      - name: Train complete population without intermediate Wiki resets
+        run: |
+          set -euo pipefail
+          python3 contest/cipc27_populations.py "${{ matrix.arm }}"
+          (cd population && sha256sum * > SHA256SUMS)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: cipc27-pop-${{ matrix.arm }}
+          path: population/
+          retention-days: 90
+  joint:
+    needs: populations
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: cipc27-pop-W
+          path: pop-W
+      - uses: actions/download-artifact@v4
+        with:
+          name: cipc27-pop-A
+          path: pop-A
+      - name: Merge exact sufficient statistics, not averaged quantized probabilities
+        run: |
+          set -euo pipefail
+          (cd pop-W && sha256sum -c SHA256SUMS)
+          (cd pop-A && sha256sum -c SHA256SUMS)
+          rustup toolchain install 1.81.0 --profile minimal --component clippy
+          rustup run 1.81.0 clippy-driver --edition=2021 -O -F unsafe_code -F clippy::float_arithmetic -F clippy::float_cmp -F clippy::cast_precision_loss contest/cipc27_counts.rs -o counter
+          python3 contest/cipc27_populations.py WA
+          (cd joint && sha256sum * > SHA256SUMS)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: cipc27-pop-WA
+          path: joint/
+          retention-days: 90
+  independent:
+    needs: joint
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: cipc27-pop-*
+          path: all
+      - name: Independent integer reconstruction of all three keys
+        run: |
+          set -euo pipefail
+          for arm in W A WA; do
+            mv "all/cipc27-pop-$arm" "pop-$arm"
+            (cd "pop-$arm" && sha256sum -c SHA256SUMS)
+          done
+          python3 contest/cipc27_verify.py
+          sha256sum FULL-POPULATION-PLAY.json > FULL-POPULATION-PLAY.sha256
+      - uses: actions/upload-artifact@v4
+        with:
+          name: cipc27-independent
+          path: |
+            FULL-POPULATION-PLAY.json
+            FULL-POPULATION-PLAY.sha256
+          retention-days: 90
