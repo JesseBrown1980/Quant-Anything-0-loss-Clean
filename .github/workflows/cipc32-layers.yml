@@ -1,0 +1,85 @@
+name: CIPC32 recursive Crown three-layer paid tournament
+on:
+  pull_request:
+    paths:
+      - 'contest/cipc32*'
+      - '.github/workflows/cipc32-layers.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  candidates:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Require accepted two-file root
+        run: |
+          set -euo pipefail
+          gh run watch 47602688346 --exit-status --interval 20
+          gh run download 47602688346 -n cipc31-root -D root
+          gh run download 47602688346 -n cipc31-play -D accepted
+          gh run download 47600590564 -n cipc29-resumed -D engine
+          (cd engine && sha256sum -c SHA256SUMS)
+      - name: Test three successive Crown compressions and XZ comparator
+        run: python3 contest/cipc32_trial.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: cipc32-candidates
+          path: staging/
+          retention-days: 14
+  play:
+    needs: candidates
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: cipc32-candidates
+          path: staging
+      - name: Independent layer chain and paid winner end-to-end playback
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import hashlib,json,pathlib,subprocess,shutil
+          P=pathlib.Path;s=P("staging")
+          m=json.loads((s/"metrics/RESULT.json").read_text())
+          rows={r["name"]:r for r in m["rows"]}
+          assert m["selected"]==min(rows.values(),key=lambda r:(r["total_bytes"],r["depth"],r["name"]))["name"]
+          for p in s.iterdir():
+              if not p.is_dir() or p.name=="metrics":continue
+              r=rows[p.name]
+              assert {x.name for x in p.iterdir()}=={"bootstrap.py","crown2.codex"}
+              for k,n in (("bootstrap","bootstrap.py"),("codex","crown2.codex")):
+                  assert hashlib.sha256((p/n).read_bytes()).hexdigest()==r[k+"_sha256"] and (p/n).stat().st_size==r[k+"_bytes"]
+          for name in ("crown-3","xz"):
+              p=s/name
+              subprocess.run(["python3","-I","-B",str(p/"bootstrap.py"),str(p/"crown2.codex"),"unwrapped","--unwrap-only"],check=True)
+              for file in ("bootstrap.py","crown2.codex"):assert (P("unwrapped")/file).read_bytes()==(s/"base"/file).read_bytes()
+              shutil.rmtree("unwrapped")
+          p=s/m["selected"]
+          subprocess.run(["python3","-I","-B",str(p/"bootstrap.py"),str(p/"crown2.codex"),"restored"],check=True)
+          r=json.loads(P("restored/RESULT.json").read_text())
+          assert r["status"]=="PASS" and r["exact_frozen_members"]==6 and r["exact_original_body_bytes"]==3145745
+          shutil.rmtree("restored")
+          shutil.copytree(p,"winner")
+          m.update(status="PASS",exact_nested_crown_layers=3,exact_xz_control=True,selected_full_play=True,retained_files=2,global_minimum_proved=False)
+          P("play-receipt").mkdir();P("play-receipt/RESULT.json").write_text(json.dumps(m,sort_keys=True,indent=2)+"\n")
+          print("CROWN_LAYER_PLAY|"+json.dumps(m,sort_keys=True),flush=True)
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: cipc32-winner
+          path: winner/
+          retention-days: 90
+      - uses: actions/upload-artifact@v4
+        with:
+          name: cipc32-play
+          path: play-receipt/
+          retention-days: 90
