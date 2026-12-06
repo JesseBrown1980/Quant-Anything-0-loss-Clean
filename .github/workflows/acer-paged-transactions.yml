@@ -1,0 +1,118 @@
+name: Acer two-page transactional memory
+on:
+  pull_request:
+    paths:
+      - 'research/acer-contract/paged_transactions.py'
+      - 'research/acer-contract/ix_paged_transaction.rs'
+      - '.github/workflows/acer-paged-transactions.yml'
+permissions:
+  contents: read
+  actions: read
+jobs:
+  evaluate:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        replica: [copy, bitmap]
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Authenticate accepted paged packages and build transactional engine
+        run: |
+          set -euo pipefail
+          gh run download 47535340184 -n paged-capacity-packages -D accepted
+          sha256sum -c <(sed 's#  packages/#  accepted/#' accepted/PACKAGES.sha256)
+          mkdir work
+          test "$(git hash-object research/acer-contract/context_mixer.rs)" = 85ef4d15f084896661076044dbc625decc952d4d
+          test "$(git hash-object research/acer-contract/learned_glyph_sync.rs)" = 7dc2ed9da11bf9eedafdb233e77b387323fa8d05
+          test "$(git hash-object research/acer-contract/ix_chain.rs)" = fce9b6223d7828f531e365a83e07dddf9e04e720
+          test "$(git hash-object rust/src/main.rs)" = c836e8f0fc478d641c9fee00f38b5be6d5ba20c4
+          test "$(git hash-object research/joined-quant/path2.rs)" = c62cf03000b6dade20362b1baacea429d281e031
+          rustup toolchain install 1.81.0 --profile minimal --component clippy
+          cp rust/src/main.rs work/room_core.rs
+          cat research/acer-contract/sync_range.rs >> work/room_core.rs
+          cp research/joined-quant/path2.rs work/
+          sed 's/^fn main()/fn previous_sync_main()/' research/acer-contract/sync_online.rs > work/ix.rs
+          python3 research/acer-contract/ix_build.py
+          python3 research/acer-contract/paged_transactions.py build
+          rustup run 1.81.0 clippy-driver --edition=2021 -O -C strip=symbols -F unsafe_code -F clippy::float_arithmetic -F clippy::float_cmp -F clippy::cast_precision_loss work/ix-wide-tx.rs -o work/ix-wide-tx
+          python3 research/acer-contract/paged_transactions.py run "${{ matrix.replica }}" | tee RANKING.hbp
+          sha256sum result/*.tar result/RANKING.json > result/RANKING.sha256
+      - uses: actions/upload-artifact@v4
+        with:
+          name: paged-transactions-${{ matrix.replica }}
+          path: result/
+          retention-days: 14
+  compare:
+    needs: evaluate
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: paged-transactions-copy
+          path: a
+      - uses: actions/download-artifact@v4
+        with:
+          name: paged-transactions-bitmap
+          path: b
+      - name: Compare independent receipts and frozen final states
+        run: |
+          set -euo pipefail
+          for dir in a b; do sed "s#  result/#  $dir/#" "$dir/RANKING.sha256" | sha256sum -c -; done
+          diff -r --exclude=COUNTS.json a b
+          python3 - <<'PY'
+          import json
+          from pathlib import Path
+          r=json.loads(Path("a/RANKING.json").read_text())
+          a=json.loads(Path("a/COUNTS.json").read_text())
+          b=json.loads(Path("b/COUNTS.json").read_text())
+          assert a["mode"]=="copy" and b["mode"]=="bitmap"
+          assert set(a["runs"])==set(b["runs"])==set(r["runs"])
+          for k,v in r["runs"].items():
+              n=int(v["final"]["calls"])
+              assert a["runs"][k]["clones"]==b["runs"][k]["rollbacks"]==n
+              assert a["runs"][k]["rollbacks"]==b["runs"][k]["clones"]==0
+              assert b["runs"][k]["page0"]>0 and b["runs"][k]["routing"]>0
+              if k.startswith("capacity_wide"): assert b["runs"][k]["page1"]>0
+          assert len(r["runs"])==4 and r["fixed_archive_matches"]==2 and len(r["selftests"])==8
+          PY
+          mkdir result
+          cp b/*.tar b/RANKING.json result/
+          sha256sum result/*.tar result/RANKING.json > result/PACKAGES.sha256
+      - uses: actions/upload-artifact@v4
+        with:
+          name: paged-transactions-packages
+          path: result/
+          retention-days: 14
+  independent-play:
+    needs: compare
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: paged-transactions-packages
+          path: result
+      - run: |
+          set -euo pipefail
+          test ! -e accepted && test ! -e work
+          sha256sum -c result/PACKAGES.sha256
+          python3 research/acer-contract/paged_transactions.py play | tee WIDE-TX-ACCEPT.hbp
+          sha256sum WIDE-TX-ACCEPT.json WIDE-TX-ACCEPT.hbp > WIDE-TX-ACCEPT.sha256
+      - uses: actions/upload-artifact@v4
+        with:
+          name: paged-transactions-acceptance
+          path: |
+            WIDE-TX-ACCEPT.json
+            WIDE-TX-ACCEPT.hbp
+            WIDE-TX-ACCEPT.sha256
+          retention-days: 14

@@ -1,0 +1,64 @@
+name: CIPC04 all GGUF participants including repeated bodies
+on:
+  pull_request:
+    paths:
+      - 'research/acer-contract/cipc04_individuals.py'
+      - '.github/workflows/cipc04-individuals.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  individual-training:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 360
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Authenticate baseline and build isolated wide-count trainer
+        run: |
+          set -euo pipefail
+          gh run download 47558141183 -n cipc03-inventory -D expanded-inventory
+          (cd expanded-inventory && sha256sum -c SHA256SUMS)
+          gh run download 47553340221 -n cipc02-core -D accepted-core
+          gh run download 47553340221 -n cipc02-constellation-body -D accepted-constellation
+          (cd accepted-core && sha256sum -c SHA256SUMS)
+          (cd accepted-constellation && sha256sum -c SHA256SUMS)
+          cp -a rust wide-count-rust
+          python3 - <<'PY'
+          from pathlib import Path
+          p=Path("wide-count-rust/src/main.rs")
+          s=p.read_text()
+          changes={
+              "n0: Vec<u32>":"n0: Vec<u64>",
+              "n1: Vec<u32>":"n1: Vec<u64>",
+              "self.n1[base + node].wrapping_add(1)":"self.n1[base + node].checked_add(1).expect(\"count overflow\")",
+              "self.n0[base + node].wrapping_add(1)":"self.n0[base + node].checked_add(1).expect(\"count overflow\")",
+              "fn prob(a: u32, b: u32,":"fn prob(a: u64, b: u64,",
+              "u64::from(a) + u64::from(b)":"u128::from(a) + u128::from(b)",
+          }
+          for a,b in changes.items():
+              assert a in s,a
+              s=s.replace(a,b)
+          p.write_text(s)
+          PY
+          rustup toolchain install 1.81.0 --profile minimal --component clippy
+          cargo +1.81.0 clippy --release --manifest-path wide-count-rust/Cargo.toml -- -D warnings -F unsafe_code -F clippy::float_arithmetic -F clippy::float_cmp -F clippy::cast_precision_loss
+          cargo +1.81.0 build --release --manifest-path wide-count-rust/Cargo.toml
+          python3 -m pip install requests==2.32.5
+      - name: Train all individual exposures, including duplicates, and compare matched unique control
+        run: |
+          set -euo pipefail
+          python3 research/acer-contract/cipc04_individuals.py
+          (cd individual-result && sha256sum * > SHA256SUMS)
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: cipc04-individual-training-receipts
+          path: individual-result/
+          if-no-files-found: warn
+          retention-days: 14

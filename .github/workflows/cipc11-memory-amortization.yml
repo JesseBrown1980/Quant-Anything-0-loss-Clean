@@ -1,0 +1,116 @@
+name: CIPC11 continuous Wiki10 memory amortization
+on:
+  pull_request:
+    paths:
+      - 'research/acer-contract/ix_long_memory.rs'
+      - 'research/acer-contract/cipc11_*.py'
+      - '.github/workflows/cipc11-memory-amortization.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  native-tournament:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 360
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Authenticate accepted compact checkpoints and build Wiki10 restore core
+        run: |
+          set -euo pipefail
+          gh run download 47567745635 -n cipc09-compact-packages -D accepted-compact
+          (cd accepted-compact && sha256sum -c SHA256SUMS)
+          rustup toolchain install 1.81.0 --profile minimal --component clippy
+          cargo +1.81.0 build --release --manifest-path rust/Cargo.toml
+      - name: Compile existing native GNN FNN Quant8 and reversible learning stack
+        run: |
+          set -euo pipefail
+          gh run download 47509194925 -n cross-generation-3 -D previous
+          gh run download 47001690946 -n acer-all-neural-inference -D models
+          sed 's#  work/#  models/#' models/L012.sha256 | sha256sum -c -
+          test "$(git hash-object research/gnn-residual/gnn_fixed.rs)" = b120b81c47d2b38dc272ff5ec60fd461d8e948f7
+          rustup toolchain install 1.81.0 --profile minimal --component clippy
+          rustup run 1.81.0 clippy-driver --edition=2021 -O -F unsafe_code -F clippy::float_arithmetic -F clippy::float_cmp -F clippy::cast_precision_loss research/acer-contract/l012_rank.rs -o l012-rank
+          mkdir -p neural-src
+          cp research/gnn-residual/gnn_fixed.rs research/acer-contract/l4_ix_rank.rs neural-src/
+          rustup run 1.81.0 clippy-driver --edition=2021 -O -F unsafe_code -F clippy::float_arithmetic -F clippy::float_cmp -F clippy::cast_precision_loss neural-src/l4_ix_rank.rs -o l4-ix-rank
+          test "$(git hash-object research/joined-quant/main.rs)" = 127df32db37bacc5ef9610bf8fd226014927c50d
+          test "$(git hash-object research/joined-quant/path2.rs)" = c62cf03000b6dade20362b1baacea429d281e031
+          test "$(git hash-object research/joined-quant/omega_operator_catalog.rs)" = 1535e158b21b1c2b9ece4dce84e0e9779498ec19
+          mkdir -p quant-src
+          cp research/joined-quant/{path2.rs,omega_operator_catalog.rs} quant-src/
+          sed 's/^fn main()/fn joined_main()/' research/joined-quant/main.rs > quant-src/quant8.rs
+          cat research/acer-contract/quant8_ix_rank.rs >> quant-src/quant8.rs
+          rustup run 1.81.0 clippy-driver --edition=2021 -O -F unsafe_code -F clippy::float_arithmetic -F clippy::float_cmp -F clippy::cast_precision_loss quant-src/quant8.rs -o quant8-ix-rank
+          mkdir work
+          test "$(git hash-object research/acer-contract/context_mixer.rs)" = 85ef4d15f084896661076044dbc625decc952d4d
+          test "$(git hash-object research/acer-contract/learned_glyph_sync.rs)" = 7dc2ed9da11bf9eedafdb233e77b387323fa8d05
+          test "$(git hash-object research/acer-contract/ix_chain.rs)" = fce9b6223d7828f531e365a83e07dddf9e04e720
+          test "$(git hash-object rust/src/main.rs)" = c836e8f0fc478d641c9fee00f38b5be6d5ba20c4
+          test "$(git hash-object research/joined-quant/path2.rs)" = c62cf03000b6dade20362b1baacea429d281e031
+          rustup toolchain install 1.81.0 --profile minimal --component clippy
+          cp rust/src/main.rs work/room_core.rs
+          cat research/acer-contract/sync_range.rs >> work/room_core.rs
+          cp research/joined-quant/path2.rs work/
+          sed 's/^fn main()/fn previous_sync_main()/' research/acer-contract/sync_online.rs > work/ix.rs
+          python3 research/acer-contract/ix_build.py
+          python3 research/acer-contract/wide_live_learning.py build
+          rustup run 1.81.0 clippy-driver --edition=2021 -O -C strip=symbols -F unsafe_code -F clippy::float_arithmetic -F clippy::float_cmp -F clippy::cast_precision_loss work/ix-wide-live.rs -o work/ix-wide-live
+          rustup run 1.81.0 clippy-driver --edition=2021 -O -C strip=symbols -F unsafe_code -F clippy::float_arithmetic -F clippy::float_cmp -F clippy::cast_precision_loss work/ix-wide-pack.rs -o work/ix-wide-pack
+      - name: Build checkpoint experimental executable
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          from pathlib import Path
+          p=Path("work/ix-wide-live.rs")
+          s=p.read_text()
+          extra=Path("research/acer-contract/ix_predictor_checkpoint.rs").read_text()+"\n"+Path("research/acer-contract/ix_real_predictor_resume.rs").read_text()+"\n"+Path("research/acer-contract/ix_catalog_checkpoint.rs").read_text()+"\n"+Path("research/acer-contract/ix_checkpoint_delta.rs").read_text()+"\n"+Path("research/acer-contract/ix_long_memory.rs").read_text()
+          marker="fn ix_run(enc:bool,"
+          dispatch=" let mut dict=GlyphDict::load(&a[2])?;"
+          assert s.count(marker)==1 and s.count(dispatch)==1
+          s=s.replace(marker,extra+"\n"+marker)
+          s=s.replace(dispatch,' if a.len()==5&&a[1].starts_with("long-"){return long_cli(&a[1],&a[2],&a[3],&a[4]);}\n if a.len()==6&&a[1].starts_with("delta-"){return delta_cli(&a[1],&a[2],&a[3],&a[4],&a[5]);}\n if a.len()==7&&a[1].starts_with("catalog-"){return catalog_cli(&a[1],&a[2],&a[3],&a[4],&a[5],&a[6]);}\n if a.len()==5&&a[1].starts_with("real-"){return real_cli(&a[1],&a[2],&a[3],&a[4]);}\n if a.len()==3&&a[1].starts_with("checkpoint-"){return checkpoint_cli(&a[1],&a[2]);}\n'+dispatch)
+          Path("work/ix-long-memory.rs").write_text(s)
+          PY
+          rustup run 1.81.0 clippy-driver --edition=2021 -O -C strip=symbols -F unsafe_code -F clippy::float_arithmetic -F clippy::float_cmp -F clippy::cast_precision_loss work/ix-long-memory.rs -o work/ix-long-memory
+      - name: Measure net gain from continuous 128 MB memory reuse
+        run: |
+          set -euo pipefail
+          python3 research/acer-contract/cipc11_amortization.py
+          (cd long-result && sha256sum * > SHA256SUMS)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: cipc11-long-memory-packages
+          path: long-result/
+          retention-days: 14
+  independent-play:
+    needs: native-tournament
+    runs-on: ubuntu-24.04
+    timeout-minutes: 360
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: cipc11-long-memory-packages
+          path: long-result
+      - name: Reconstruct both 128 MB streams without source corpus
+        run: |
+          set -euo pipefail
+          test ! -e accepted-compact && test ! -e previous && test ! -e models && test ! -e work
+          (cd long-result && sha256sum -c SHA256SUMS)
+          python3 research/acer-contract/cipc11_play.py
+          sha256sum LONG-MEMORY-PLAY.json > LONG-MEMORY-PLAY.sha256
+      - uses: actions/upload-artifact@v4
+        with:
+          name: cipc11-long-memory-play
+          path: |
+            LONG-MEMORY-PLAY.json
+            LONG-MEMORY-PLAY.sha256
+          retention-days: 14
