@@ -1,0 +1,143 @@
+name: Collective Crown full continuous predictor control
+on:
+  push:
+    branches: [research/rainbonty-crown-replay-20261206]
+    paths: ['.github/workflows/collective-continuous-enwik9.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  encode:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 350
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 6b95c7462a4f92aafbfa0d09ac5ba771c508937b
+          persist-credentials: false
+      - name: Rebuild source pinned CIPC16 codec
+        run: |
+          set -euo pipefail
+          gh run download 47001690946 -n acer-all-neural-inference -D models
+          sed 's#  work/#  models/#' models/L012.sha256 | sha256sum -c -
+          test "$(git hash-object research/gnn-residual/gnn_fixed.rs)" = b120b81c47d2b38dc272ff5ec60fd461d8e948f7
+          rustup toolchain install 1.81.0 --profile minimal --component clippy
+          rustup run 1.81.0 clippy-driver --edition=2021 -O -F unsafe_code -F clippy::float_arithmetic -F clippy::float_cmp -F clippy::cast_precision_loss research/acer-contract/l012_rank.rs -o l012-rank
+          mkdir -p neural-src
+          cp research/gnn-residual/gnn_fixed.rs research/acer-contract/l4_ix_rank.rs neural-src/
+          rustup run 1.81.0 clippy-driver --edition=2021 -O -F unsafe_code -F clippy::float_arithmetic -F clippy::float_cmp -F clippy::cast_precision_loss neural-src/l4_ix_rank.rs -o l4-ix-rank
+          test "$(git hash-object research/joined-quant/main.rs)" = 127df32db37bacc5ef9610bf8fd226014927c50d
+          test "$(git hash-object research/joined-quant/path2.rs)" = c62cf03000b6dade20362b1baacea429d281e031
+          test "$(git hash-object research/joined-quant/omega_operator_catalog.rs)" = 1535e158b21b1c2b9ece4dce84e0e9779498ec19
+          mkdir -p quant-src
+          cp research/joined-quant/{path2.rs,omega_operator_catalog.rs} quant-src/
+          sed 's/^fn main()/fn joined_main()/' research/joined-quant/main.rs > quant-src/quant8.rs
+          cat research/acer-contract/quant8_ix_rank.rs >> quant-src/quant8.rs
+          rustup run 1.81.0 clippy-driver --edition=2021 -O -F unsafe_code -F clippy::float_arithmetic -F clippy::float_cmp -F clippy::cast_precision_loss quant-src/quant8.rs -o quant8-ix-rank
+          mkdir work
+          test "$(git hash-object research/acer-contract/context_mixer.rs)" = 85ef4d15f084896661076044dbc625decc952d4d
+          test "$(git hash-object research/acer-contract/learned_glyph_sync.rs)" = 7dc2ed9da11bf9eedafdb233e77b387323fa8d05
+          test "$(git hash-object research/acer-contract/ix_chain.rs)" = fce9b6223d7828f531e365a83e07dddf9e04e720
+          test "$(git hash-object rust/src/main.rs)" = c836e8f0fc478d641c9fee00f38b5be6d5ba20c4
+          test "$(git hash-object research/joined-quant/path2.rs)" = c62cf03000b6dade20362b1baacea429d281e031
+          rustup toolchain install 1.81.0 --profile minimal --component clippy
+          cp rust/src/main.rs work/room_core.rs
+          cat research/acer-contract/sync_range.rs >> work/room_core.rs
+          cp research/joined-quant/path2.rs work/
+          sed 's/^fn main()/fn previous_sync_main()/' research/acer-contract/sync_online.rs > work/ix.rs
+          python3 research/acer-contract/ix_build.py
+          python3 research/acer-contract/wide_live_learning.py build
+          rustup run 1.81.0 clippy-driver --edition=2021 -O -C strip=symbols -F unsafe_code -F clippy::float_arithmetic -F clippy::float_cmp -F clippy::cast_precision_loss work/ix-wide-live.rs -o work/ix-wide-live
+          rustup run 1.81.0 clippy-driver --edition=2021 -O -C strip=symbols -F unsafe_code -F clippy::float_arithmetic -F clippy::float_cmp -F clippy::cast_precision_loss work/ix-wide-pack.rs -o work/ix-wide-pack
+      - name: Build warm live learner and independent playback
+        run: |
+          set -euo pipefail
+          python3 research/acer-contract/cipc10_build.py
+          rustup run 1.81.0 clippy-driver --edition=2021 -O -C strip=symbols -F unsafe_code -F clippy::float_arithmetic -F clippy::float_cmp -F clippy::cast_precision_loss work/ix-warm-live.rs -o work/ix-warm-live
+          rustup run 1.81.0 clippy-driver --edition=2021 -O -C strip=symbols -F unsafe_code -F clippy::float_arithmetic -F clippy::float_cmp -F clippy::cast_precision_loss work/ix-warm-play.rs -o work/ix-warm-play
+      - uses: actions/checkout@v4
+        with:
+          ref: e8e2be6e4085b631c0f98070d23eaae0c53d75bd
+          path: overlay
+          persist-credentials: false
+      - name: Attach existing continuous codec without changing predictor or glyph bank
+        run: |
+          set -euo pipefail
+          mkdir root receipts
+          test "$(git hash-object overlay/research/acer-contract/collective_continuous.rs)" = 2e5a7c1b196ad4db46ce321ef34cc7cafa5c7437
+          python3 - <<'PY'
+          from pathlib import Path
+          s=Path('work/ix-warm-play.rs').read_text()
+          marker=' if a.len()==6&&a[1].starts_with("delta-"){'
+          assert s.count(marker)==1
+          s=s.replace(marker,' if a.len()==6&&a[1].starts_with("continuous-"){return cont_cli(&a[1],&a[2],&a[3],&a[4],&a[5]);}\n'+marker)
+          s+='\n'+Path('overlay/research/acer-contract/collective_continuous.rs').read_text()
+          Path('work/continuous.rs').write_text(s)
+          PY
+          rustup run 1.81.0 clippy-driver --edition=2021 -O -C strip=symbols -F unsafe_code -F clippy::float_arithmetic -F clippy::float_cmp -F clippy::cast_precision_loss work/continuous.rs -o root/decoder
+          gh run download 47587277405 -n cipc16-unified-population -D population
+          (cd population && sha256sum -c SHA256SUMS)
+          cp population/{glyph.bin,g2.bank} root/
+          printf '%s\n' '2eb8f14a9d19bc13decd495767367aa936e100b6ca2b79487ab37f36a19f4fae  root/glyph.bin' '0e939bbf71b9c72b22a387e730b847913acc8b72323c5078170b8be28aa073e3  root/g2.bank' | sha256sum -c -
+      - name: Encode entire corpus with one adaptive predictor initialization
+        run: |
+          set -euo pipefail
+          curl -fL --retry 3 https://mattmahoney.net/dc/enwik9.zip -o enwik9.zip
+          unzip -p enwik9.zip enwik9 > enwik9
+          printf '%s  %s\n' 159b85351e5f76e60cbe32e04c677847a9ecba3adc79addab6f4c6c7aa3744bc enwik9 | sha256sum -c -
+          test "$(stat -c %s enwik9)" = 1000000000
+          rm enwik9.zip
+          /usr/bin/time -v -o receipts/ENC.time ./root/decoder continuous-encode root/glyph.bin root/g2.bank enwik9 root/archive > receipts/ENC.hbp 2> receipts/ENC.state
+          cat receipts/ENC.hbp receipts/ENC.state
+          rm enwik9
+          (cd root && sha256sum decoder glyph.bin g2.bank archive) > receipts/ROOT.sha256
+          stat -c '%n %s' root/* > receipts/SIZES.txt
+          paid=$(($(stat -c %s root/decoder)+$(stat -c %s root/glyph.bin)+$(stat -c %s root/g2.bank)+$(stat -c %s root/archive)))
+          printf 'CONTINUOUS_FREEZE|raw=1000000000|paid=%s|bpc_numerator=%s|bpc_denominator=1000000000|baseline=274450653|same_g2_bank=1|json=0\n' "$paid" "$((paid*8))" | tee receipts/FREEZE.hbp
+      - uses: actions/upload-artifact@v4
+        with:
+          name: collective-continuous-root
+          path: root/
+          compression-level: 0
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: collective-continuous-freeze
+          path: receipts/
+  play:
+    needs: encode
+    runs-on: ubuntu-24.04
+    timeout-minutes: 350
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: collective-continuous-root
+          path: root
+      - uses: actions/download-artifact@v4
+        with:
+          name: collective-continuous-freeze
+          path: receipts
+      - name: Independent offline one-state PLAY and exact final predictor match
+        run: |
+          set -euo pipefail
+          cd root
+          test "$(find . -maxdepth 1 -type f | wc -l)" = 4
+          sha256sum -c ../receipts/ROOT.sha256
+          chmod 700 decoder
+          sudo unshare --net -- setpriv --reuid="$(id -u)" --regid="$(id -g)" --init-groups env -i PATH=/usr/bin:/bin HOME="$PWD" /usr/bin/time -v -o ../receipts/PLAY.time ./decoder continuous-decode glyph.bin g2.bank archive restored > ../receipts/PLAY.hbp 2> ../receipts/PLAY.state
+          cmp ../receipts/ENC.state ../receipts/PLAY.state
+          cmp ../receipts/ENC.hbp ../receipts/PLAY.hbp
+          test "$(stat -c %s restored)" = 1000000000
+          printf '%s  %s\n' 159b85351e5f76e60cbe32e04c677847a9ecba3adc79addab6f4c6c7aa3744bc restored | sha256sum -c -
+          rm restored
+          paid=$(($(stat -c %s decoder)+$(stat -c %s glyph.bin)+$(stat -c %s g2.bank)+$(stat -c %s archive)))
+          printf 'CONTINUOUS_ACCEPT|status=PASS|raw=1000000000|paid=%s|bpc_numerator=%s|bpc_denominator=1000000000|baseline=274450653|delta=%s|predictor_initializations=1|state_exact=1|network_isolated=1|json=0\n' "$paid" "$((paid*8))" "$((paid-274450653))" | tee ../receipts/ACCEPT.hbp
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: collective-continuous-accept
+          path: receipts/
