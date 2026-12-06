@@ -1,0 +1,68 @@
+name: CIPC25 formula recipes and global authentication
+on:
+  pull_request:
+    paths:
+      - 'research/acer-contract/cipc25_*'
+      - '.github/workflows/cipc25-recipe.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  native:
+    runs-on: ubuntu-24.04
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Retrieve verified originals
+        run: |
+          set -euo pipefail
+          gh run download 47594560270 -n cipc23-plans -D accepted-plans
+          gh run download 47594887314 -n cipc24-canonical-states -D accepted-states
+          gh run download 47594887314 -n cipc24-phase-play -D accepted-play
+          (cd accepted-plans && sha256sum -c SHA256SUMS)
+          (cd accepted-states && sha256sum -c SHA256SUMS)
+          (cd accepted-play && sha256sum -c PHASE-PLAY.sha256)
+      - name: Native integer-only recipe and state experiment
+        run: |
+          set -euo pipefail
+          rustup toolchain install 1.81.0 --profile minimal --component clippy
+          rustup run 1.81.0 clippy-driver --edition=2021 -O -F unsafe_code -F clippy::float_arithmetic -F clippy::float_cmp -F clippy::cast_precision_loss research/acer-contract/cipc25_recipe.rs -o recipe
+          ./recipe accepted-plans accepted-states recipe-result test | tee RECIPE.log
+          python3 research/acer-contract/cipc25_verify.py prepare
+          cp RECIPE.log recipe-result/
+          (cd recipe-result && sha256sum * > SHA256SUMS)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: cipc25-recipes-and-states
+          path: recipe-result/
+          retention-days: 14
+  independent:
+    needs: native
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: cipc25-recipes-and-states
+          path: recipe-result
+      - name: Reconstruct all originals without original plans or states
+        run: |
+          set -euo pipefail
+          test ! -e accepted-plans && test ! -e accepted-states
+          (cd recipe-result && sha256sum -c SHA256SUMS)
+          python3 research/acer-contract/cipc25_verify.py play
+          sha256sum RECIPE-PLAY.json > RECIPE-PLAY.sha256
+      - uses: actions/upload-artifact@v4
+        with:
+          name: cipc25-recipe-play
+          path: |
+            RECIPE-PLAY.json
+            RECIPE-PLAY.sha256
+          retention-days: 14
