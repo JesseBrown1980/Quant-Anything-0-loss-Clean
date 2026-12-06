@@ -15,7 +15,7 @@ impl History{
     pub fn new()->Self{
         assert!(usize::BITS>=64);
         let path=PathBuf::from(std::env::var_os("CROWN_HISTORY").expect("scratch path"));
-        let size=std::env::var("CROWN_HISTORY_RING").map_or(16*1024*1024,|s|s.parse().expect("ring size"));
+        let size:usize=std::env::var("CROWN_HISTORY_RING").map_or(16*1024*1024,|s|s.parse().expect("ring size"));
         assert!(size>=4096&&size.is_power_of_two());
         let f=OpenOptions::new().read(true).write(true).create_new(true).open(&path).expect("new history file");
         let reader=f.try_clone().expect("history reader");
