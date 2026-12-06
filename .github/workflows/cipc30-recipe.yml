@@ -1,0 +1,66 @@
+name: CIPC30 compact full-population Crown knowledge recipe
+on:
+  pull_request:
+    paths:
+      - 'contest/cipc30*'
+      - '.github/workflows/cipc30-recipe.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  freeze:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Authenticate accepted three full populations
+        run: |
+          set -euo pipefail
+          for arm in W A WA; do
+            gh run download 47599420072 -n "cipc27-pop-$arm" -D "pop-$arm"
+            (cd "pop-$arm" && sha256sum -c SHA256SUMS)
+          done
+          gh run download 47599420072 -n cipc27-independent -D accepted
+          (cd accepted && sha256sum -c FULL-POPULATION-PLAY.sha256)
+      - name: Build integer-only tools and freeze minimal parent representation
+        run: |
+          set -euo pipefail
+          rustup toolchain install 1.81.0 --profile minimal --component clippy
+          rustup run 1.81.0 clippy-driver --edition=2021 -O -F unsafe_code -F clippy::float_arithmetic -F clippy::float_cmp -F clippy::cast_precision_loss contest/cipc27_counts.rs -o counter
+          rustup run 1.81.0 clippy-driver --edition=2021 -O -F unsafe_code -F clippy::float_arithmetic -F clippy::float_cmp -F clippy::cast_precision_loss contest/cipc30_count_codec.rs -o count-codec
+          python3 contest/cipc30_recipe.py freeze
+          (cd recipe && sha256sum * > SHA256SUMS)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: cipc30-recipe
+          path: recipe/
+          retention-days: 90
+  independent:
+    needs: freeze
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: cipc30-recipe
+          path: recipe
+      - name: Rebuild all accepted count and probability files without source bodies or original frozen files
+        run: |
+          set -euo pipefail
+          (cd recipe && sha256sum -c SHA256SUMS)
+          python3 contest/cipc30_recipe.py play
+          (cd recipe-play && sha256sum * > SHA256SUMS)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: cipc30-play
+          path: recipe-play/
+          retention-days: 90
