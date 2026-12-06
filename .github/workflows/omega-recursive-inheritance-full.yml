@@ -103,17 +103,26 @@ jobs:
           python3 - <<'PY'
           from pathlib import Path
           p=Path('work/continuous.rs');s=p.read_text()
-          for marker in ['impl GlyphDict{','impl IxBank{']:
-              start=s.index(marker);a='let b=std::fs::read(path)?;'
-              pos=s.index(a,start)
-              assert pos-start<500
-              s=s[:pos]+s[pos:].replace(a,'let b=inherit_expand(&std::fs::read(path)?)?;',1)
+          # Patch exactly the two generated file-entry loaders. The wide-pack
+          # builder already delegates IxBank::load to load_bytes; do not edit
+          # its original raw-byte parser or the hash binding.
+          patches=[
+              ('impl GlyphDict{\n fn load(path:&str)->io::Result<Self>{\n  let b=std::fs::read(path)?;',
+               'impl GlyphDict{\n fn load(path:&str)->io::Result<Self>{\n  let b=inherit_expand(&std::fs::read(path)?)?;'),
+              ('impl IxBank{\n fn load(dict:&GlyphDict,path:&str)->io::Result<Self>{Self::load_bytes(dict,&std::fs::read(path)?)}',
+               'impl IxBank{\n fn load(dict:&GlyphDict,path:&str)->io::Result<Self>{Self::load_bytes(dict,&inherit_expand(&std::fs::read(path)?)?)}')
+          ]
+          for a,b in patches:
+              assert s.count(a)==1, ('loader source mismatch',a,s.count(a))
+              s=s.replace(a,b,1)
+          assert s.count('inherit_expand(&std::fs::read(path)?)?')==2
           a=' let mut dict=GlyphDict::load(&a[2])?;'
           assert s.count(a)==1
           s=s.replace(a,' if a.len()==4&&(a[1]=="inherit-pack"||a[1]=="inherit-unpack"){return inherit_cli(&a[1],&a[2],&a[3]);}\n'+a)
           s+='\n'+Path('inherit-src/research/acer-contract/omega_recursive_inheritance.rs').read_text()
           Path('work/inherited.rs').write_text(s)
           PY
+          diff -u work/continuous.rs work/inherited.rs > receipts/INHERIT.diff || test "$?" = 1
           rustup run 1.81.0 clippy-driver --edition=2021 -O -C strip=symbols -F unsafe_code -F clippy::float_arithmetic -F clippy::float_cmp -F clippy::cast_precision_loss work/inherited.rs -o inherited
           gh run download 47675451028 -n collective-continuous-root -D original
           gh run download 47675451028 -n collective-continuous-freeze -D original-receipts
