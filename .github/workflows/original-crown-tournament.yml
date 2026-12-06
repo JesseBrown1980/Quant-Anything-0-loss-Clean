@@ -35,7 +35,13 @@ jobs:
           assert s.count('fn main() {')==1
           # Remove only the old benchmark/reporting CLI, not model equations.
           s=s.split('fn main() {',1)[0].replace('use std::time::Instant;','')
+          # Legacy constant-folded initial weights: preserve the exact
+          # truncated integer value, without any floating arithmetic.
+          changes={'(0.3 * 65536.0) as i32':'(3*65536/10) as i32','(0.2*65536.0) as i32':'(2*65536/10) as i32'}
+          assert sum(s.count(k) for k in changes)==2
+          for a,b in changes.items():s=s.replace(a,b)
           Path('phase.rs').write_text('#![forbid(unsafe_code)]\n'+s)
+          Path('receipts/INTEGER-CONSTANTS.hbp').write_text('WEIGHT_INIT|three_tenths=19660|two_tenths=13107|constant_truncation_exact=1|original_source_preserved=1|json=0\n')
           PY
           cat >> phase.rs <<'RS'
           use std::io::{Read,Write};
