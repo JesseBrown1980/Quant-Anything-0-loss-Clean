@@ -1,0 +1,79 @@
+name: CIPC19 exact Omega coordinate law across Asolaria and Wikipedia
+on:
+  pull_request:
+    paths:
+      - 'research/acer-contract/cipc19_*'
+      - '.github/workflows/cipc19-coordinate.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  native-coordinate:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Authenticate accepted reconstruction packages
+        run: |
+          set -euo pipefail
+          gh run download 47559980404 -n cipc05-participant-tournament -D accepted-population
+          (cd accepted-population && sha256sum -c SHA256SUMS)
+          gh run download 47585544286 -n cipc12-recovered-participant-play -D accepted-play
+          (cd accepted-play && sha256sum -c PARTICIPANT-PLAY.sha256)
+          gh run download 47574768339 -n cipc11-long-memory-packages -D accepted-long
+          (cd accepted-long && sha256sum -c SHA256SUMS)
+          gh run download 47574768339 -n cipc11-long-memory-play -D accepted-long-play
+          (cd accepted-long-play && sha256sum -c LONG-MEMORY-PLAY.sha256)
+      - name: Reconstruct and authenticate 150 real slices
+        run: |
+          set -euo pipefail
+          python3 research/acer-contract/cipc19_inputs.py
+      - name: Compile existing operator catalog and exact coordinate experiment
+        run: |
+          set -euo pipefail
+          test "$(git hash-object research/joined-quant/omega_operator_catalog.rs)" = 1535e158b21b1c2b9ece4dce84e0e9779498ec19
+          rustup toolchain install 1.81.0 --profile minimal --component clippy
+          rustup run 1.81.0 clippy-driver --edition=2021 -O -F unsafe_code -F clippy::float_arithmetic -F clippy::float_cmp -F clippy::cast_precision_loss research/acer-contract/cipc19_coordinate.rs -o omega-coordinate
+      - name: Recover canonical permutations and verify native compositions
+        run: |
+          set -euo pipefail
+          mkdir coordinate-result
+          ./omega-coordinate omega-samples coordinate-result/MAPS.txt
+          cp OMEGA-INPUT.json coordinate-result/
+          (cd coordinate-result && sha256sum * > SHA256SUMS)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: cipc19-coordinate-maps
+          path: coordinate-result/
+          retention-days: 14
+  independent-play:
+    needs: native-coordinate
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: cipc19-coordinate-maps
+          path: coordinate-result
+      - name: Independently derive every permutation and verify all composition identities
+        run: |
+          set -euo pipefail
+          test ! -e accepted-population && test ! -e accepted-long && test ! -e omega-samples
+          (cd coordinate-result && sha256sum -c SHA256SUMS)
+          python3 research/acer-contract/cipc19_verify.py
+          sha256sum OMEGA-COORDINATE-PLAY.json > OMEGA-COORDINATE-PLAY.sha256
+      - uses: actions/upload-artifact@v4
+        with:
+          name: cipc19-coordinate-play
+          path: |
+            OMEGA-COORDINATE-PLAY.json
+            OMEGA-COORDINATE-PLAY.sha256
+          retention-days: 14
