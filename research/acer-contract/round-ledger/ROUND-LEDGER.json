@@ -1,0 +1,68 @@
+{
+  "accounting": "Plan construction counts are comparable only within this fixed workload. Retained plans charged once; output and artifact bytes separate. Direct microscopic work is theoretical, not elapsed time. Source authentication and verification still have costs.",
+  "alternate_cubing_checks": 248,
+  "cumulative_avoided_plan_builds": 20320,
+  "cumulative_baseline_plan_builds": 40640,
+  "cumulative_plan_builds": 20320,
+  "head": "e4626b3833c80dfbd7258f3bbaf71dfb752c7ed22ce58faef912b16bb970dcaf",
+  "independently_checked_center_powers": 40640,
+  "ledger_negative_controls": 2,
+  "retained_plan_bytes": 16310584,
+  "rounds": [
+    {
+      "hash": "5659990f2925b93e9fbfc53d0b4b5c06c2852a8a687b56081bfdcd605bbf96f9",
+      "previous": "0000000000000000000000000000000000000000000000000000000000000000",
+      "record": {
+        "actual_coordinate_output_assignments": 6804324,
+        "artifact_manifest_sha256": "6861b4af1ed46ee6d0513dc0ad42b43d617bd2c86263c6aac44898e62f3cdfa3",
+        "avoided_plan_builds": 0,
+        "baseline_plan_builds": 20320,
+        "direct_coordinate_updates_counterfactual": "1005739165395939910321784573204338825065626724",
+        "exponent_power_of_three": 80,
+        "metrics": {
+          "centers": 20320,
+          "coordinates": 6804324,
+          "cycles": 1272892,
+          "modulo_steps": 54080,
+          "output_bytes": 13724160,
+          "plan_builds": 20320,
+          "retained_plan_bytes": 16310584
+        },
+        "round": "CIPC21-freeze",
+        "scope": "FROZEN_BROWN_PERMUTATION_POWER",
+        "source_brown_receipt_sha256": "ba980a3fafa206f9f8fb55e7375f76c45710538926ded5423968ef63255ae129",
+        "status": "PASS",
+        "wall_clock_speedup_measured": false
+      }
+    },
+    {
+      "hash": "e4626b3833c80dfbd7258f3bbaf71dfb752c7ed22ce58faef912b16bb970dcaf",
+      "previous": "5659990f2925b93e9fbfc53d0b4b5c06c2852a8a687b56081bfdcd605bbf96f9",
+      "record": {
+        "actual_coordinate_output_assignments": 6804324,
+        "artifact_manifest_sha256": "7f2c7f9ee08ae8815679e266aec7ff6addd2dc2f38c8c6cefb6b9b357f405c7f",
+        "avoided_plan_builds": 20320,
+        "baseline_plan_builds": 20320,
+        "direct_coordinate_updates_counterfactual": "3017217496187819730965353719613016475196880172",
+        "exponent_power_of_three": 81,
+        "inherited_plan_manifest_sha256": "6861b4af1ed46ee6d0513dc0ad42b43d617bd2c86263c6aac44898e62f3cdfa3",
+        "metrics": {
+          "centers": 20320,
+          "coordinates": 6804324,
+          "cycles": 1272892,
+          "modulo_steps": 54756,
+          "output_bytes": 13724160,
+          "plan_builds": 0,
+          "retained_plan_bytes": 16310584
+        },
+        "round": "CIPC21-play",
+        "scope": "FROZEN_BROWN_PERMUTATION_POWER",
+        "source_brown_receipt_sha256": "ba980a3fafa206f9f8fb55e7375f76c45710538926ded5423968ef63255ae129",
+        "status": "PASS",
+        "wall_clock_speedup_measured": false
+      }
+    }
+  ],
+  "scope": "TWO_ROUND_EXACT_CYCLE_PLAN_REUSE",
+  "status": "PASS"
+}
