@@ -1,0 +1,79 @@
+name: CIPC23 compact paid jump plans
+on:
+  pull_request:
+    paths:
+      - 'research/acer-contract/cipc23_*'
+      - '.github/workflows/cipc23-paid.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  freeze:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Compile integer-only Rust 1.81 and freeze compact plans
+        run: |
+          set -euo pipefail
+          rustup toolchain install 1.81.0 --profile minimal --component clippy
+          rustup run 1.81.0 clippy-driver --edition=2021 -O -F unsafe_code -F clippy::float_arithmetic -F clippy::float_cmp -F clippy::cast_precision_loss research/acer-contract/cipc23_paid.rs -o paid
+          ./paid freeze . plans | tee FREEZE.log
+          cp paid FREEZE.log plans/
+          (cd plans && sha256sum * > SHA256SUMS)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: cipc23-plans
+          path: plans/
+          retention-days: 14
+  replay:
+    needs: freeze
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: cipc23-plans
+          path: plans
+      - name: Replay frozen plans for three different initial states per context
+        run: |
+          set -euo pipefail
+          (cd plans && sha256sum -c SHA256SUMS)
+          chmod +x plans/paid
+          plans/paid play plans paid-result | tee PLAY.log
+          cp PLAY.log paid-result/
+          (cd paid-result && sha256sum * > SHA256SUMS)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: cipc23-paid-results
+          path: paid-result/
+          retention-days: 14
+  independent:
+    needs: replay
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: cipc23-plans
+          path: plans
+      - uses: actions/download-artifact@v4
+        with:
+          name: cipc23-paid-results
+          path: paid-result
+      - name: Verify coefficient plans and paid wires without running native executable
+        run: |
+          set -euo pipefail
+          (cd plans && sha256sum -c SHA256SUMS)
+          (cd paid-result && sha256sum -c SHA256SUMS)
+          python3 research/acer-contract/cipc23_verify.py
+          sha256sum PAID-PLAY.json > PAID-PLAY.sha256
+      - uses: actions/upload-artifact@v4
+        with:
+          name: cipc23-paid-play
+          path: |
+            PAID-PLAY.json
+            PAID-PLAY.sha256
+          retention-days: 14
