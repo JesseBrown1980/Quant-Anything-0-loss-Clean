@@ -1,0 +1,144 @@
+name: Trime Crown continuous memory full enwik9
+on:
+  push:
+    branches: [research/rainbonty-crown-replay-20261206]
+    paths: ['.github/workflows/trime-continuous-enwik9.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  freeze:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 94d39972dafd2af546b92e83998af50b708e9c55
+          persist-credentials: false
+      - name: Bind original continuous codec and original 27-cell route
+        run: |
+          set -euo pipefail
+          retry() { for attempt in 1 2 3 4 5; do if "$@"; then return 0; fi; sleep "$((attempt*5))"; done; return 1; }
+          mkdir frozen receipts
+          retry gh run download 47675451028 -n collective-continuous-root -D original
+          retry gh run download 47675451028 -n collective-continuous-freeze -D original-receipts
+          (cd original && sha256sum -c ../original-receipts/ROOT.sha256)
+          cp original/{decoder,glyph.bin,g2.bank} frozen/
+          printf '%s\n' '2eb8f14a9d19bc13decd495767367aa936e100b6ca2b79487ab37f36a19f4fae  frozen/glyph.bin' '0e939bbf71b9c72b22a387e730b847913acc8b72323c5078170b8be28aa073e3  frozen/g2.bank' | sha256sum -c -
+          test "$(git hash-object research/acer-contract/trime_crown.rs)" = 66155d82119fbaf6ce6712c629f2ff2ecd03cd34
+          rustup toolchain install 1.81.0 --profile minimal --component clippy
+          rustup run 1.81.0 clippy-driver --edition=2021 -O -C strip=symbols -F unsafe_code -F clippy::float_arithmetic -F clippy::float_cmp -F clippy::cast_precision_loss research/acer-contract/trime_crown.rs -o frozen/trime
+          frozen/trime check | tee receipts/ALGEBRA.hbp
+          cp original-receipts/{ROOT.sha256,FREEZE.hbp,ENC.state} receipts/
+          (cd frozen && sha256sum decoder glyph.bin g2.bank trime) > receipts/FROZEN.sha256
+          stat -c '%n %s' original/* > receipts/ORIGINAL-SIZES.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: trime-continuous-machinery
+          path: frozen/
+      - uses: actions/upload-artifact@v4
+        with:
+          name: trime-continuous-binding
+          path: receipts/
+  encode:
+    needs: freeze
+    runs-on: ubuntu-24.04
+    timeout-minutes: 350
+    strategy:
+      fail-fast: false
+      matrix:
+        mode: [0,1,2]
+    env:
+      MODE: ${{ matrix.mode }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: trime-continuous-machinery
+          path: root
+      - uses: actions/download-artifact@v4
+        with:
+          name: trime-continuous-binding
+          path: binding
+      - name: Authenticate full source, route once and encode with one predictor
+        run: |
+          set -euo pipefail
+          mkdir receipts
+          (cd root && sha256sum -c ../binding/FROZEN.sha256)
+          chmod 700 root/{decoder,trime}
+          curl -fL --retry 5 https://mattmahoney.net/dc/enwik9.zip -o enwik9.zip
+          unzip -p enwik9.zip enwik9 > enwik9
+          printf '%s  %s\n' 159b85351e5f76e60cbe32e04c677847a9ecba3adc79addab6f4c6c7aa3744bc enwik9 | sha256sum -c -
+          test "$(stat -c %s enwik9)" = 1000000000
+          rm enwik9.zip
+          /usr/bin/time -v -o receipts/ROUTE.time ./root/trime route "$MODE" < enwik9 > routed
+          test "$(stat -c %s routed)" = 1000000000
+          ./root/trime unroute "$MODE" < routed | sha256sum > receipts/INVERSE.sha256
+          test "$(cut -d' ' -f1 receipts/INVERSE.sha256)" = 159b85351e5f76e60cbe32e04c677847a9ecba3adc79addab6f4c6c7aa3744bc
+          sha256sum routed > receipts/ROUTED.sha256
+          rm enwik9
+          /usr/bin/time -v -o receipts/ENC.time ./root/decoder continuous-encode root/glyph.bin root/g2.bank routed root/archive > receipts/ENC.hbp 2> receipts/ENC.state
+          cat receipts/ENC.hbp receipts/ENC.state
+          grep -F 'CONTINUOUS|status=PASS|bytes=1000000000|predictor_initializations=1' receipts/ENC.hbp
+          if [ "$MODE" = 0 ]; then
+            want=$(awk '$2=="archive"{print $1}' binding/ROOT.sha256)
+            test "$(sha256sum root/archive | cut -d' ' -f1)" = "$want"
+            cmp receipts/ENC.state binding/ENC.state
+          fi
+          rm routed
+          python3 -c 'import pathlib,os;pathlib.Path("root/mode.bin").write_bytes(bytes([int(os.environ["MODE"])]))'
+          (cd root && sha256sum decoder glyph.bin g2.bank trime archive mode.bin) > receipts/ROOT.sha256
+          stat -c '%n %s' root/* > receipts/SIZES.txt
+          paid=$(($(stat -c %s root/decoder)+$(stat -c %s root/glyph.bin)+$(stat -c %s root/g2.bank)+$(stat -c %s root/trime)+$(stat -c %s root/archive)+1))
+          printf 'TRIME_CONT_FREEZE|mode=%s|raw=1000000000|body=%s|paid=%s|baseline_paid=247082129|delta=%s|bpc_numerator=%s|bpc_denominator=1000000000|predictor_initializations=1|json=0\n' "$MODE" "$(stat -c %s root/archive)" "$paid" "$((paid-247082129))" "$((paid*8))" | tee receipts/FREEZE.hbp
+      - uses: actions/upload-artifact@v4
+        with:
+          name: trime-continuous-root-${{ matrix.mode }}
+          path: root/
+          compression-level: 0
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: trime-continuous-encode-${{ matrix.mode }}
+          path: receipts/
+  play:
+    needs: encode
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 350
+    strategy:
+      fail-fast: false
+      matrix:
+        mode: [0,1,2]
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: trime-continuous-root-${{ matrix.mode }}
+          path: root
+      - uses: actions/download-artifact@v4
+        with:
+          name: trime-continuous-encode-${{ matrix.mode }}
+          path: receipts
+      - name: Independent offline complete PLAY and predictor state verification
+        run: |
+          set -euo pipefail
+          cd root
+          test "$(find . -maxdepth 1 -type f | wc -l)" = 6
+          sha256sum -c ../receipts/ROOT.sha256
+          chmod 700 decoder trime
+          sudo unshare --net -- setpriv --reuid="$(id -u)" --regid="$(id -g)" --init-groups env -i PATH=/usr/bin:/bin HOME="$PWD" /usr/bin/time -v -o ../receipts/PLAY.time ./trime continuous-play archive restored > ../receipts/PLAY.hbp 2> ../receipts/PLAY.state
+          cmp ../receipts/ENC.state ../receipts/PLAY.state
+          cmp ../receipts/ENC.hbp ../receipts/PLAY.hbp
+          test "$(stat -c %s restored)" = 1000000000
+          printf '%s  %s\n' 159b85351e5f76e60cbe32e04c677847a9ecba3adc79addab6f4c6c7aa3744bc restored | sha256sum -c -
+          rm restored
+          cat ../receipts/FREEZE.hbp
+          echo 'TRIME_CONT_ACCEPT|status=PASS|mode=${{ matrix.mode }}|raw=1000000000|state_exact=1|predictor_initializations=1|network_isolated=1|training_read=0|json=0' | tee ../receipts/ACCEPT.hbp
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: trime-continuous-accept-${{ matrix.mode }}
+          path: receipts/
