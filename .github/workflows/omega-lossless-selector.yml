@@ -1,0 +1,77 @@
+name: Omega pullback in original lossless Quant8 encoder
+on:
+  push:
+    branches: [research/rainbonty-crown-replay-20261206]
+    paths: ['.github/workflows/omega-lossless-selector.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  full:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build pinned original and exact pullback selector variant
+        run: |
+          set -euo pipefail
+          mkdir -p work receipts
+          for f in main.rs path2.rs omega_operator_catalog.rs; do cp "research/joined-quant/$f" work/; done
+          test "$(git hash-object work/main.rs)" = 127df32db37bacc5ef9610bf8fd226014927c50d
+          test "$(git hash-object work/path2.rs)" = c62cf03000b6dade20362b1baacea429d281e031
+          test "$(git hash-object work/omega_operator_catalog.rs)" = 1535e158b21b1c2b9ece4dce84e0e9779498ec19
+          python3 - <<'PY'
+          from pathlib import Path
+          s=Path('work/main.rs').read_text()
+          start=s.index('fn choose_operator(');end=s.index('// Each original two-shadow',start)
+          p=Path('research/acer-contract/omega_run_count_pullback.rs').read_text()
+          s=s[:start]+p+'\n'+s[end:]
+          marker='match mode.as_str(){"encode"=>'
+          assert s.count(marker)==1
+          s=s.replace(marker,'match mode.as_str(){"verify-selector"=>{omega_verify();Ok(())},"encode"=>')
+          Path('work/optimized.rs').write_text(s)
+          PY
+          diff -u work/main.rs work/optimized.rs > receipts/SELECTOR.diff || test "$?" = 1
+          rustup toolchain install 1.81.0 --profile minimal --component clippy
+          for f in main optimized; do
+            rustup run 1.81.0 clippy-driver --edition=2021 -O -F unsafe_code -F clippy::float_arithmetic -F clippy::float_cmp -F clippy::cast_precision_loss "work/$f.rs" -o "work/$f"
+          done
+          work/optimized verify-selector | tee receipts/SELECTOR.hbp
+      - name: Authenticate full enwik9
+        run: |
+          set -euo pipefail
+          curl -fL --retry 3 https://mattmahoney.net/dc/enwik9.zip -o enwik9.zip
+          unzip -p enwik9.zip enwik9 > enwik9
+          test "$(stat -c %s enwik9)" = 1000000000
+          printf '%s  %s\n' 159b85351e5f76e60cbe32e04c677847a9ecba3adc79addab6f4c6c7aa3744bc enwik9 | sha256sum -c -
+          rm enwik9.zip
+      - name: Compare complete original and optimized lossless archives
+        run: |
+          set -euo pipefail
+          for mode in main optimized; do
+            /usr/bin/time -v -o "receipts/$mode.time" "work/$mode" encode < enwik9 > "$mode.wire" 2> "receipts/$mode.hbp"
+            cat "receipts/$mode.hbp"
+          done
+          cmp main.wire optimized.wire
+          sha256sum main.wire optimized.wire > receipts/WIRE.sha256
+          stat -c '%n %s' main.wire optimized.wire work/main work/optimized > receipts/SIZES.txt
+          rm main.wire enwik9
+      - name: Restore every byte with unchanged original decoder isolated from raw corpus
+        run: |
+          set -euo pipefail
+          mkdir play
+          cp work/main play/decoder
+          mv optimized.wire play/archive
+          cd play
+          test "$(find . -maxdepth 1 -type f | wc -l)" = 2
+          sudo unshare --net -- setpriv --reuid="$(id -u)" --regid="$(id -g)" --init-groups env -i PATH=/usr/bin:/bin HOME="$PWD" ./decoder decode < archive > restored 2> ../receipts/DECODE.hbp
+          cat ../receipts/DECODE.hbp
+          test "$(stat -c %s restored)" = 1000000000
+          printf '%s  %s\n' 159b85351e5f76e60cbe32e04c677847a9ecba3adc79addab6f4c6c7aa3744bc restored | sha256sum -c -
+          printf 'OMEGA_LOSSLESS|status=PASS|raw=1000000000|wire=%s|decoder=%s|identical_original_wire=1|network_isolated=1|raw_input_deleted=1|original_decoder=1|scope=JOINED_QUANT8_PATH2_NOT_COLLECTIVE_CROWN|json=0\n' "$(stat -c %s archive)" "$(stat -c %s decoder)" | tee ../receipts/ACCEPT.hbp
+          rm restored archive
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: omega-original-lossless-selector-receipts
+          path: receipts/
