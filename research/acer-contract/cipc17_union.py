@@ -88,6 +88,7 @@ def audit(g,banks):
     n=sum(counts.values());unique=len(counts);redundant=sum(v-1 for v in counts.values())
     require(n-unique==redundant)
     result={"participants":len(banks),"operation_occurrences":n,"unique_ordered_operations":unique,"redundant_operation_occurrences":redundant,"unique_expansions":len(values),"expansion_occurrences":sum(values.values()),"redundant_expansion_occurrences":sum(v-1 for v in values.values()),"operation_multiplicity_histogram":dict(sorted(collections.Counter(counts.values()).items())),"full_bank_bytes":sum(map(len,banks)),"union_bundle_bytes":len(bundle),"exact_bank_reconstructions":len(banks),"bundle_sha256":sha(bundle),"adaptive_state_reuse_claim":False,"runtime_speedup_measured":False}
+    result["bank_sha256"]=[sha(b) for b in banks]
     result["net_bank_bytes_saved"]=result["full_bank_bytes"]-result["union_bundle_bytes"]
     return result,bytes(bundle)
 root=P("accepted-population");r=json.loads((root/"RESULT.json").read_text())
@@ -109,8 +110,17 @@ for arm in ("g1","isolated","exchange"):
     rec,bundle=audit(g,banks)
     (out/(arm+".union")).write_bytes(bundle);results[arm]=rec
     print("COLLECTIVE_UNION|"+json.dumps({"arm":arm,**rec},sort_keys=True),flush=True)
+new_ops=collections.Counter();new_values=collections.Counter()
+for i in range(142):
+    _,ops,_=parse(g,(root/f"{i:03}-g1.bank").read_bytes())
+    n=g1[i]["admissions"];require(0<=n<=len(ops))
+    if n:
+        new_ops.update(ops[-n:]);new_values.update(a+b for a,b in ops[-n:])
+require(sum(new_ops.values())==sum(x["admissions"] for x in g1.values()))
+require([{"sha256":sha(v),"votes":new_values[v]} for v in sorted(new_values,key=lambda v:(-new_values[v],sha(v)))]==r["donor_pool"])
+new={"admitted_occurrences":sum(new_ops.values()),"unique_ordered_operations":len(new_ops),"redundant_operation_occurrences":sum(v-1 for v in new_ops.values()),"unique_expansions":len(new_values),"redundant_expansion_occurrences":sum(v-1 for v in new_values.values())}
 source=collections.Counter(x["source_sha256"] for x in m["participants"])
 samples={k:collections.Counter(x["samples"][k]["sha256"] for x in m["participants"]) for k in ("g1","g2","validation","test")}
-summary={"status":"PASS","scope":"EXACT_IMMUTABLE_CONCAT_UNION","participants":142,"distinct_source_bodies":len(source),"source_duplicate_occurrences":sum(v-1 for v in source.values()),"sample_duplicate_occurrences":{k:sum(v-1 for v in c.values()) for k,c in samples.items()},"results":results,"accepted_result_sha256":sha((root/"RESULT.json").read_bytes()),"acceptance_sha256":sha(P("accepted-play/PARTICIPANT-PLAY.json").read_bytes()),"glyph_sha256":sha(g),"privacy_information_gain_measured":False,"complexity_class_claim":False}
+summary={"status":"PASS","scope":"EXACT_IMMUTABLE_CONCAT_UNION","participants":142,"distinct_source_bodies":len(source),"source_duplicate_occurrences":sum(v-1 for v in source.values()),"sample_duplicate_occurrences":{k:sum(v-1 for v in c.values()) for k,c in samples.items()},"results":results,"new_generation_one":new,"accepted_result_sha256":sha((root/"RESULT.json").read_bytes()),"acceptance_sha256":sha(P("accepted-play/PARTICIPANT-PLAY.json").read_bytes()),"glyph_sha256":sha(g),"privacy_information_gain_measured":False,"complexity_class_claim":False}
 (out/"RESULT.json").write_text(json.dumps(summary,sort_keys=True,indent=2)+"\n")
 (out/"glyph.bin").write_bytes(g)
