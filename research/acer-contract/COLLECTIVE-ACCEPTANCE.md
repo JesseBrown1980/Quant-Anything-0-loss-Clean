@@ -43,3 +43,16 @@ These are bank-only costs, not full archive compression gains. Shared glyph byte
 - No proof of general complexity-class equality or information-theoretic privacy measurement.
 
 Original frozen training bodies and packages are archived outside git in Google Drive; hosted artifact expiration may limit future reruns. The current verified outputs establish bounded lossless reconstruction only.
+
+
+## Accepted Omega and Brown extension
+
+CIPC18 [native and independent PASS](https://github.com/JesseBrown1980/Quant-Anything-0-loss-Clean/actions/runs/47589227028): 3,209 CONCAT occurrences, 27 exact ordered operations, 3,182 cache hits, 426 exact bank reconstructions, nine malformed-map rejections. This measures repeated composition calls, not elapsed runtime.
+
+CIPC19 [native and independent PASS](https://github.com/JesseBrown1980/Quant-Anything-0-loss-Clean/actions/runs/47590947791): 76,800 ordered composition occurrences across 48 fixed contexts, 33,416 equivalent occurrences, 14,116 identity pairs, 150 authenticated real slices. Identity pairs are not an additional disjoint saving.
+
+CIPC20 [native and independent PASS](https://github.com/JesseBrown1980/Quant-Anything-0-loss-Clean/actions/runs/47591672584): 38,400 ordered pairs in 24 fixed contexts, 21,412 distinct exact maps, 20,320 canonical Brown centers, 27 balanced trit triples. Map representations including selectors and headers: direct 19,008,312 bytes; exact pool 13,801,104 bytes; Brown pool 13,724,160 bytes. Incremental saving against exact pool: 76,944 bytes. These are not full payload compression costs; no timing or general computational universality claim. The six directional S3 model is an experimental adapter, not an authenticated source-equivalent original Brown Ledger port.
+
+All six CIPC18–20 artifacts were copied to the [Google Drive research archive](https://drive.google.com/drive/folders/1NJUL7IqH7NUHBkoiJGr_vfatetfaCld7). Upload success was reported; independent Drive read-back remains open.
+
+CIPC21 tests frozen cycle-plan jumps and a hash-linked per-round ledger on a separate research branch; no credit until independent verification. Its plan-build counts cannot be combined with prior map-storage savings. Automated cross-job permanent Drive archival requires a separately authorized publication path and retention policy.
