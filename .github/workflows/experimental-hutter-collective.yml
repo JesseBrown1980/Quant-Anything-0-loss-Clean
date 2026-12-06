@@ -1,0 +1,185 @@
+name: Experimental Hutter winner archive then collective
+on:
+  push:
+    branches: [experiment/hutter-collective-enwik9]
+    paths: ['.github/workflows/experimental-hutter-collective.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  encode:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: collective-frozen-machine
+          run-id: 47610754933
+          github-token: ${{ github.token }}
+          path: frozen
+      - name: Fetch published Hutter archive, not raw Wikipedia
+        shell: bash
+        run: |
+          set -euo pipefail
+          curl --fail --location --retry 3 https://mattmahoney.net/dc/text.html -o benchmark.html
+          python3 - <<'PY'
+          from html.parser import HTMLParser
+          from urllib.parse import urljoin,urlparse
+          from pathlib import Path
+          import subprocess, re, hashlib
+          class Links(HTMLParser):
+              def __init__(self):
+                  super().__init__(); self.href=None; self.label=''; self.links=[]
+              def handle_starttag(self,tag,attrs):
+                  if tag=='a':
+                      self.href=dict(attrs).get('href'); self.label=''
+              def handle_data(self,d):
+                  if self.href is not None:self.label+=d
+              def handle_endtag(self,tag):
+                  if tag=='a' and self.href is not None:
+                      self.links.append((self.label.strip(),self.href)); self.href=None
+          page=Path('benchmark.html').read_text(errors='replace')
+          start=re.search(r'fx2-cmix-transformer\s+is a Hutter prize entry',page,re.I)
+          if not start:
+              start=re.search(r'fx2-cmix-transformer.{0,200}is a Hutter prize entry',page,re.I|re.S)
+          assert start,'Cannot locate official benchmark entry'
+          section=page[start.start():start.start()+16000]
+          p=Links();p.feed(section)
+          links=[urljoin('https://mattmahoney.net/dc/text.html',href) for label,href in p.links if label.lower().startswith('archive9')][:3]
+          assert links,'No archive9 links in benchmark entry'
+          print('HUTTER_LINKS',links,flush=True)
+          allowed={96996198:'July-winning',96994188:'August-fixed'}
+          found=[]
+          for i,url in enumerate(links):
+              if urlparse(url).scheme not in ('https','http'):continue
+              target=Path(f'candidate-{i}')
+              if 'github.com/' in url and '/blob/' in url:
+                  url=url.replace('github.com/','raw.githubusercontent.com/').replace('/blob/','/')
+              if 'drive.google.com' in url:
+                  m=re.search(r'/d/([^/]+)',url)
+                  if not m:m=re.search(r'[?&]id=([^&]+)',url)
+                  if m:url='https://drive.usercontent.google.com/download?id='+m.group(1)+'&export=download&confirm=t'
+              r=subprocess.run(['curl','--fail','--location','--retry','2','--max-time','300','--max-filesize','110000000',url,'-o',str(target)])
+              if r.returncode or not target.exists():continue
+              n=target.stat().st_size
+              print('HUTTER_CANDIDATE',url,n,flush=True)
+              if n in allowed:
+                  found.append((n,target,url))
+                  if n==96996198:break
+          assert found,'No published archive with expected length was downloadable'
+          n,target,url=next((x for x in found if x[0]==96996198),found[0])
+          target.rename('archive9')
+          with open('archive9','rb') as f:
+              assert f.read(4)==b'\x7fELF','Not expected Linux self-extracting archive'
+              f.seek(0); h=hashlib.file_digest(f,'sha256').hexdigest()
+          Path('SOURCE.hbp').write_text(f'HUTTER_SOURCE|version={allowed[n]}|bytes={n}|sha256={h}|url={url}\n')
+          print(Path('SOURCE.hbp').read_text(),flush=True)
+          PY
+      - name: Apply exact original frozen collective to winning archive
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir root
+          cp frozen/bootstrap frozen/machine.codex SOURCE.hbp root/
+          chmod 700 root/bootstrap
+          python3 - <<'PY'
+          import hashlib,json,pathlib
+          p=pathlib.Path('frozen')
+          m=json.loads((p/'MACHINE.json').read_text())
+          for n,k in [('bootstrap','bootstrap_sha256'),('machine.codex','codex_sha256')]:
+              assert hashlib.file_digest((p/n).open('rb'),'sha256').hexdigest()==m[k]
+          PY
+          ./root/bootstrap machine root/machine.codex tools
+          python3 - <<'PY'
+          import hashlib,json,pathlib
+          m=json.loads(pathlib.Path('frozen/MACHINE.json').read_text())
+          for n,r in m['members'].items():
+              assert hashlib.file_digest((pathlib.Path('tools')/n).open('rb'),'sha256').hexdigest()==r['sha256']
+          PY
+          cat > root/play.py <<'PY'
+          import hashlib,os,pathlib,subprocess,sys,time
+          P=pathlib.Path; root=P(sys.argv[1]).resolve(); work=P(sys.argv[2]).resolve(); work.mkdir()
+          def sha(p):
+              with p.open('rb') as f:return hashlib.file_digest(f,'sha256').hexdigest()
+          env=dict(os.environ)
+          for k in ('WARM_INITIAL_STATE','WARM_FINAL_STATE','WIDE_PREFIX'):env.pop(k,None)
+          info=dict(x.split('=',1) for x in (root/'SOURCE.hbp').read_text().strip().split('|')[1:])
+          os.chmod(root/'bootstrap',0o700)
+          start=time.monotonic_ns()
+          tools=work/'tools'
+          subprocess.run([str(root/'bootstrap'),'machine',str(root/'machine.codex'),str(tools)],check=True)
+          output=work/'archive9'
+          with output.open('wb') as out:
+              for i,line in enumerate((root/'records.tsv').read_text().splitlines()):
+                  idx,n,h,an,ah=line.split();assert int(idx)==i
+                  arc=root/f'{i:03}.arc';assert arc.stat().st_size==int(an) and sha(arc)==ah
+                  with arc.open('rb') as inp:
+                      data=subprocess.check_output([str(tools/'ix'),'real-decode',str(tools/'glyph.bin'),str(tools/'g2.bank'),'cold'],stdin=inp,env=env)
+                  assert len(data)==int(n) and hashlib.sha256(data).hexdigest()==h
+                  out.write(data)
+          assert output.stat().st_size==int(info['bytes']) and sha(output)==info['sha256']
+          print(f"HUTTER_COLLECTIVE_ACCEPT|status=PASS|scope=archive9_exact_not_fresh_enwik9_decode|bytes={info['bytes']}|sha256={info['sha256']}|elapsed_ms={(time.monotonic_ns()-start)//1000000}",flush=True)
+          PY
+          python3 - <<'PY'
+          import hashlib,os,pathlib,subprocess,time
+          P=pathlib.Path;root=P('root');tools=P('tools').resolve()
+          env=dict(os.environ)
+          for k in ('WARM_INITIAL_STATE','WARM_FINAL_STATE','WIDE_PREFIX'):env.pop(k,None)
+          total=0;start=time.monotonic_ns()
+          with P('archive9').open('rb') as f,(root/'records.tsv').open('w') as manifest:
+              i=0
+              while True:
+                  b=f.read(10000000)
+                  if not b:break
+                  arc=root/f'{i:03}.arc'
+                  with arc.open('wb') as out:
+                      subprocess.run([str(tools/'ix'),'real-encode',str(tools/'glyph.bin'),str(tools/'g2.bank'),'cold'],input=b,stdout=out,env=env,check=True)
+                  with arc.open('rb') as inp:
+                      back=subprocess.check_output([str(tools/'ix'),'real-decode',str(tools/'glyph.bin'),str(tools/'g2.bank'),'cold'],stdin=inp,env=env)
+                  assert back==b
+                  n=arc.stat().st_size;assert n>0
+                  with arc.open('rb') as a:h=hashlib.file_digest(a,'sha256').hexdigest()
+                  manifest.write(f'{i} {len(b)} {hashlib.sha256(b).hexdigest()} {n} {h}\n')
+                  total+=len(b);i+=1
+                  print(f'HUTTER_COLLECTIVE_RECORD|index={i-1}|input_bytes={len(b)}|encoded_bytes={n}',flush=True)
+          assert total==P('archive9').stat().st_size and i==10
+          paid=sum(p.stat().st_size for p in root.iterdir())
+          print(f'HUTTER_COLLECTIVE_SIZE|input_bytes={total}|paid_startup_bytes={paid}|net_saved_bytes={total-paid}|enwik9_bpc_numerator={paid*8}|enwik9_bpc_denominator=1000000000|elapsed_ms={(time.monotonic_ns()-start)//1000000}',flush=True)
+          PY
+          (cd root && sha256sum *) > SHA256SUMS
+      - uses: actions/upload-artifact@v4
+        with:
+          name: hutter-collective-root
+          path: root/
+          compression-level: 0
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        with:
+          name: hutter-collective-receipts
+          path: SHA256SUMS
+          if-no-files-found: error
+  independent:
+    needs: encode
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: hutter-collective-root
+          path: root
+      - uses: actions/download-artifact@v4
+        with:
+          name: hutter-collective-receipts
+          path: expected
+      - name: Reconstruct exact archive offline, without original
+        shell: bash
+        run: |
+          set -euo pipefail
+          (cd root && sha256sum -c ../expected/SHA256SUMS)
+          sudo unshare --net -- setpriv --reuid="$(id -u)" --regid="$(id -g)" --init-groups env -i PATH=/usr/bin:/bin HOME="$PWD" python3 root/play.py root restored | tee ACCEPT.hbp
+      - uses: actions/upload-artifact@v4
+        with:
+          name: hutter-collective-acceptance
+          path: ACCEPT.hbp
+          if-no-files-found: error
