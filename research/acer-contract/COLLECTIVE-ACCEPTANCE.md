@@ -1,0 +1,45 @@
+# Collective intelligence — accepted research checkpoint
+
+2026-12-05 (America/Sao_Paulo). This is a research integration, not promotion of a production compressor or a proof about P, NP or BQP.
+
+## Immutable collective law
+
+For participant operation sets S_i, let U be their union and m(s) the number of participant sets containing s. Then sum_i |S_i| - |U| = sum_{s in U}(m(s)-1). Equal immutable definitions are referenced, not overwritten. Ordered operands and exact byte equality determine the CONCAT operation identity in CIPC17. Multiplicity is evidence, not an extra definition. Adaptive predictor state is distinct from operation identity. Runtime savings require an actual reuse benchmark.
+
+## Verified results
+
+| Stage | Result | GitHub Actions run |
+|---|---|---|
+| CIPC02 full-volume cross-training | Six exact warm/cold domain comparisons; joint member cost 202103004 bytes for combined evaluation of 766905564 bytes | [47553340221](https://github.com/JesseBrown1980/Quant-Anything-0-loss-Clean/actions/runs/47553340221) |
+| CIPC03 expanded GGUF training | Six exact comparisons; A-expanded improved Wikipedia member cost, joint expansion regressed | [47558141183](https://github.com/JesseBrown1980/Quant-Anything-0-loss-Clean/actions/runs/47558141183) |
+| CIPC04 individual exposures | All 142 public pinned GGUF entries processed; twelve exact evaluations; duplicate-inclusive control reduced Asolaria payload 14.14% but increased combined member cost 492252 bytes | [47559419585](https://github.com/JesseBrown1980/Quant-Anything-0-loss-Clean/actions/runs/47559419585) |
+| CIPC05/CIPC12 | All 284 independent reconstructions; 63 accepted imports; exchange member cost 638855 vs isolated 638774 bytes | [47585544286](https://github.com/JesseBrown1980/Quant-Anything-0-loss-Clean/actions/runs/47585544286) |
+| CIPC06 | Exact adaptive state and payload continuation, three negative controls | [47560619312](https://github.com/JesseBrown1980/Quant-Anything-0-loss-Clean/actions/runs/47560619312) |
+| CIPC07 | Six independently exact real-source packages; checkpoint cost exceeds savings | [47561869503](https://github.com/JesseBrown1980/Quant-Anything-0-loss-Clean/actions/runs/47561869503) |
+| CIPC08 | 1031 to 1033 stable addresses; identical inherited state; independent exact reconstruction | [47562234923](https://github.com/JesseBrown1980/Quant-Anything-0-loss-Clean/actions/runs/47562234923) |
+| CIPC09 | Three exact compact packages; sparse checkpoints saved 199064 bytes; physical package savings 163840 bytes | [47567745635](https://github.com/JesseBrown1980/Quant-Anything-0-loss-Clean/actions/runs/47567745635) |
+| CIPC10 | 16 exact pilot reconstructions; exchange-warm payload 11983 vs isolated-cold 15654 bytes; storage cost remains higher | [47573095378](https://github.com/JesseBrown1980/Quant-Anything-0-loss-Clean/actions/runs/47573095378) |
+| CIPC11 | Two exact 128 MB streams; warm payload saved 56150 bytes, total member cost increased 4046510 bytes | [47574768339](https://github.com/JesseBrown1980/Quant-Anything-0-loss-Clean/actions/runs/47574768339) |
+| CIPC13 | Two exact 32 MB streams; validation selected cold; zero net gain | [47585944234](https://github.com/JesseBrown1980/Quant-Anything-0-loss-Clean/actions/runs/47585944234) |
+| CIPC17 | 426 exact local bank reconstructions, six malformed bundle rejections | [47587594172](https://github.com/JesseBrown1980/Quant-Anything-0-loss-Clean/actions/runs/47587594172) |
+
+CIPC17: 139 newly admitted G1 operation occurrences correspond to seven distinct ordered operations (132 redundant occurrences). Including inherited definitions, G1 has 991 occurrences and 13 unique operations. G2 isolated has 1079 occurrences and 24 unique operations. G2 exchange has 1139 occurrences and 25 unique operations.
+
+| Arm | Materialized bank bytes | Shared union bundle bytes | Bytes saved |
+|---|---:|---:|---:|
+| G1 | 11910 | 4211 | 7699 |
+| G2 isolated | 12438 | 4611 | 7827 |
+| G2 exchange | 12798 | 4863 | 7935 |
+
+These are bank-only costs, not full archive compression gains. Shared glyph bytes cancel in the comparison. CIPC17 uses a Python audit prototype; bundle indices are local to the bundle, not yet permanent online addresses. All sources retain their individual identities and local maps.
+
+## Open obligations
+
+- CIPC14 generations 4, 8, 16: verification pending; not included in this accepted integration.
+- CIPC16 one shared persistent 142-participant lineage: verification pending; not included in this accepted integration.
+- Native Rust immutable union with append-only IDs, operand/context identity, collision checks, negative controls and independent playback.
+- Measure avoided computation, lookup overhead and total storage costs on identical workloads. Never equate identical definitions with identical predictor state.
+- Add Wikipedia to the unified learner and scale from bounded samples to complete bodies.
+- No proof of general complexity-class equality or information-theoretic privacy measurement.
+
+Original frozen training bodies and packages are archived outside git in Google Drive; hosted artifact expiration may limit future reruns. The current verified outputs establish bounded lossless reconstruction only.
