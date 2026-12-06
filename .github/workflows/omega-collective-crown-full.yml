@@ -1,0 +1,301 @@
+name: Omega collective Crown exact admission and full enwik9
+on:
+  push:
+    branches: [research/rainbonty-crown-replay-20261206]
+    paths: ['.github/workflows/omega-collective-crown-full.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  freeze:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 6b95c7462a4f92aafbfa0d09ac5ba771c508937b
+          persist-credentials: false
+      - name: Original CIPC16 build from pinned source
+        run: |
+          set -euo pipefail
+          gh run download 47001690946 -n acer-all-neural-inference -D models
+          sed 's#  work/#  models/#' models/L012.sha256 | sha256sum -c -
+          test "$(git hash-object research/gnn-residual/gnn_fixed.rs)" = b120b81c47d2b38dc272ff5ec60fd461d8e948f7
+          rustup toolchain install 1.81.0 --profile minimal --component clippy
+          rustup run 1.81.0 clippy-driver --edition=2021 -O -F unsafe_code -F clippy::float_arithmetic -F clippy::float_cmp -F clippy::cast_precision_loss research/acer-contract/l012_rank.rs -o l012-rank
+          mkdir -p neural-src
+          cp research/gnn-residual/gnn_fixed.rs research/acer-contract/l4_ix_rank.rs neural-src/
+          rustup run 1.81.0 clippy-driver --edition=2021 -O -F unsafe_code -F clippy::float_arithmetic -F clippy::float_cmp -F clippy::cast_precision_loss neural-src/l4_ix_rank.rs -o l4-ix-rank
+          test "$(git hash-object research/joined-quant/main.rs)" = 127df32db37bacc5ef9610bf8fd226014927c50d
+          test "$(git hash-object research/joined-quant/path2.rs)" = c62cf03000b6dade20362b1baacea429d281e031
+          test "$(git hash-object research/joined-quant/omega_operator_catalog.rs)" = 1535e158b21b1c2b9ece4dce84e0e9779498ec19
+          mkdir -p quant-src
+          cp research/joined-quant/{path2.rs,omega_operator_catalog.rs} quant-src/
+          sed 's/^fn main()/fn joined_main()/' research/joined-quant/main.rs > quant-src/quant8.rs
+          cat research/acer-contract/quant8_ix_rank.rs >> quant-src/quant8.rs
+          rustup run 1.81.0 clippy-driver --edition=2021 -O -F unsafe_code -F clippy::float_arithmetic -F clippy::float_cmp -F clippy::cast_precision_loss quant-src/quant8.rs -o quant8-ix-rank
+          mkdir work
+          test "$(git hash-object research/acer-contract/context_mixer.rs)" = 85ef4d15f084896661076044dbc625decc952d4d
+          test "$(git hash-object research/acer-contract/learned_glyph_sync.rs)" = 7dc2ed9da11bf9eedafdb233e77b387323fa8d05
+          test "$(git hash-object research/acer-contract/ix_chain.rs)" = fce9b6223d7828f531e365a83e07dddf9e04e720
+          test "$(git hash-object rust/src/main.rs)" = c836e8f0fc478d641c9fee00f38b5be6d5ba20c4
+          test "$(git hash-object research/joined-quant/path2.rs)" = c62cf03000b6dade20362b1baacea429d281e031
+          rustup toolchain install 1.81.0 --profile minimal --component clippy
+          cp rust/src/main.rs work/room_core.rs
+          cat research/acer-contract/sync_range.rs >> work/room_core.rs
+          cp research/joined-quant/path2.rs work/
+          sed 's/^fn main()/fn previous_sync_main()/' research/acer-contract/sync_online.rs > work/ix.rs
+          python3 research/acer-contract/ix_build.py
+          python3 research/acer-contract/wide_live_learning.py build
+          rustup run 1.81.0 clippy-driver --edition=2021 -O -C strip=symbols -F unsafe_code -F clippy::float_arithmetic -F clippy::float_cmp -F clippy::cast_precision_loss work/ix-wide-live.rs -o work/ix-wide-live
+          rustup run 1.81.0 clippy-driver --edition=2021 -O -C strip=symbols -F unsafe_code -F clippy::float_arithmetic -F clippy::float_cmp -F clippy::cast_precision_loss work/ix-wide-pack.rs -o work/ix-wide-pack
+      - name: Build warm live learner and independent playback
+        run: |
+          set -euo pipefail
+          python3 research/acer-contract/cipc10_build.py
+          rustup run 1.81.0 clippy-driver --edition=2021 -O -C strip=symbols -F unsafe_code -F clippy::float_arithmetic -F clippy::float_cmp -F clippy::cast_precision_loss work/ix-warm-live.rs -o work/ix-warm-live
+          rustup run 1.81.0 clippy-driver --edition=2021 -O -C strip=symbols -F unsafe_code -F clippy::float_arithmetic -F clippy::float_cmp -F clippy::cast_precision_loss work/ix-warm-play.rs -o work/ix-warm-play
+      - name: Recover exact accepted glyphs, G2 bank, decoder and training record
+        run: |
+          set -euo pipefail
+          mkdir receipts frozen
+          gh run download 47587277405 -n cipc16-unified-population -D population
+          (cd population && sha256sum -c SHA256SUMS)
+          gh run download 47610754933 -n collective-source-manifest -D manifest
+          gh run download 47610754933 -n collective-source-0 -D source0
+          gh run download 47610754933 -n collective-frozen-machine -D base-machine
+          printf '%s  %s\n' '2eb8f14a9d19bc13decd495767367aa936e100b6ca2b79487ab37f36a19f4fae  population/glyph.bin' '0e939bbf71b9c72b22a387e730b847913acc8b72323c5078170b8be28aa073e3  population/g2.bank' 'de28e0a2fb34dd868fb4f832970b42bd1e4e36650fddb51c9a52bdfbc5789e77  population/ix' 'ba482427fc6a1ced3a7fc91dae254547abb0f62e68a7c04c624dbb1f406b2ce5  base-machine/bootstrap' | sha256sum -c -
+          chmod +x population/ix base-machine/bootstrap
+          python3 - <<'PY'
+          import pathlib,struct,hashlib,json
+          P=pathlib.Path
+          row=json.loads(P('manifest/SOURCE.json').read_text())['rows'][0]
+          b=P('source0/000.raw').read_bytes()
+          assert len(b)==10000000 and hashlib.sha256(b).hexdigest()==row['sha256']
+          P('train.bin').write_bytes(b[:8*65520])
+          g=P('population/g2.bank').read_bytes()
+          assert g[:8]==b'ACERIX16'
+          d=struct.unpack_from('<H',g,40)[0]
+          counts=struct.unpack_from('<'+'H'*d,g,42)
+          assert len(g)==42+2*d+4*sum(counts)
+          keep=min(d,14)
+          prefix=g[:40]+struct.pack('<H',keep)+g[42:42+2*keep]+g[42+2*d:42+2*d+4*sum(counts[:keep])]
+          P('initial.bank').write_bytes(prefix)
+          print(f'PREFIX|original_levels={d}|retained_levels={keep}|original_bytes={len(g)}|retained_bytes={len(prefix)}|training_bytes=524160|json=0')
+          PY
+      - name: Apply exact neural factorization and same-boundary token-path reuse
+        run: |
+          set -euo pipefail
+          cp l012-rank l012-direct
+          python3 - <<'PY'
+          from pathlib import Path as P
+          s=P('research/acer-contract/l012_rank.rs').read_text()
+          a=' fn score(&self,a:&[i64],b:&[i64])->i128{\n  let h0=relu(self.c1.run(a));let h1=relu(self.c1.run(&mix(a,b)));\n  let mut z=self.c2.run(&h0);z.extend(self.c2.run(&mix(&h0,&h1)));'
+          b=''' fn score(&self,a:&[i64],b:&[i64],cache:&mut std::collections::BTreeMap<[i64;6],(Vec<i64>,Vec<i64>)>)->i128{
+            let key:[i64;6]=a.try_into().unwrap();
+            let (h0,z0)=cache.entry(key).or_insert_with(||{
+              let h=relu(self.c1.run(a));let z=self.c2.run(&h);(h,z)
+            });
+            let h1=relu(self.c1.run(&mix(a,b)));
+            let mut z=z0.clone();z.extend(self.c2.run(&mix(h0,&h1)));'''
+          assert s.count(a)==1;s=s.replace(a,b)
+          a=' for line in io::stdin().lock().lines(){'
+          assert s.count(a)==1;s=s.replace(a,' let mut caches=vec![std::collections::BTreeMap::new();models.len()];\n'+a)
+          a='models.iter().map(|m|m.score(&a[..6],&a[6..]).to_string())'
+          assert s.count(a)==1;s=s.replace(a,'models.iter().zip(&mut caches).map(|(m,c)|m.score(&a[..6],&a[6..],c).to_string())')
+          P('work/l012-factored.rs').write_text(s)
+          s=P('work/ix-warm-live.rs').read_text()
+          a='let mut scores=Vec::new();let mut payloads=Vec::new();let mut after_states=Vec::new();'
+          assert s.count(a)==1;s=s.replace(a,a+'let mut omega_cache=std::collections::HashMap::new();let mut omega_hits=0usize;')
+          a='''let (payload,after)=if mode=="bitmap"{let (p,_,h)=wide_trial(&mut state,&frames,&mut journal)?;(p,h)}else{
+              let mut copy=state.clone();let p=wide_payloads(&mut copy,&frames);(p,copy.hash())
+             };after_states.push(after);'''
+          start=s.index('let (payload,after)=if mode=="bitmap"{let (p,_,h)=wide_trial(&mut state,&frames,&mut journal)?;')
+          end=s.index('after_states.push(after);',start)+len('after_states.push(after);')
+          old=s[start:end]
+          body=old.split(';after_states.push(after);')[0].split('=',1)[1]
+          new='''let (payload,after)=if let Some(v)=omega_cache.get(&frames).cloned(){omega_hits+=1;v}else{
+             let v='''+body+''';omega_cache.insert(frames.clone(),v.clone());v
+          };after_states.push(after);'''
+          s=s[:start]+new+s[end:]
+          a='  println!("LIVE_ROUND|'
+          assert s.count(a)==1;s=s.replace(a,'  eprintln!("OMEGA_TRIAL_REUSE|round={round}|hits={omega_hits}|json=0");\n'+a)
+          P('work/ix-omega-live.rs').write_text(s)
+          PY
+          diff -u work/ix-warm-live.rs work/ix-omega-live.rs > receipts/OMEGA.diff || test "$?" = 1
+          rustup run 1.81.0 clippy-driver --edition=2021 -O -F unsafe_code -F clippy::float_arithmetic -F clippy::float_cmp -F clippy::cast_precision_loss work/l012-factored.rs -o l012-factored
+          rustup run 1.81.0 clippy-driver --edition=2021 -O -C strip=symbols -F unsafe_code -F clippy::float_arithmetic -F clippy::float_cmp -F clippy::cast_precision_loss work/ix-omega-live.rs -o work/ix-omega-live
+      - name: Same training input, same original ranking and exact admission
+        run: |
+          set -euo pipefail
+          export LIVE_BANK_COST=delta
+          unset WARM_INITIAL_STATE WARM_FINAL_STATE WIDE_PREFIX
+          worker="$PWD/research/acer-contract/live_recursive_admission.py"
+          cp l012-direct l012-rank
+          work/ix-warm-live live-learn population/glyph.bin initial.bank direct "$worker" bitmap hybrid < train.bin > receipts/direct.hbp 2> receipts/direct.log
+          cp l012-factored l012-rank
+          work/ix-omega-live live-learn population/glyph.bin initial.bank omega "$worker" bitmap hybrid < train.bin > receipts/omega.hbp 2> receipts/omega.log
+          cmp receipts/direct.hbp receipts/omega.hbp
+          diff -r direct omega
+          cat receipts/omega.hbp receipts/omega.log
+          mapfile -t banks < <(find omega -maxdepth 1 -name 'bank-*.bin' | sort)
+          population/ix wide-decode population/glyph.bin staged "${banks[@]}" < omega/stream.bin > training-back
+          cmp train.bin training-back
+          cp "${banks[-1]}" frozen/g2.bank
+          cp population/{ix,glyph.bin} frozen/
+          cp base-machine/bootstrap frozen/
+          (cd frozen && sha256sum ix glyph.bin g2.bank bootstrap > SHA256SUMS)
+          printf 'OMEGA_ADMISSION|status=PASS|training_bytes=524160|same_decisions=1|same_training_wire=1|original_decoder=1|frozen_bank_bytes=%s|json=0\n' "$(stat -c %s frozen/g2.bank)" | tee receipts/ADMISSION.hbp
+      - uses: actions/upload-artifact@v4
+        with:
+          name: omega-collective-frozen
+          path: frozen/
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: omega-collective-admission
+          path: receipts/
+  encode:
+    needs: freeze
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        group: [0,1,2,3,4,5,6,7,8,9]
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: omega-collective-frozen
+          path: frozen
+      - name: Encode every record with authenticated frozen bank and original Crown
+        env:
+          GROUP: ${{ matrix.group }}
+        run: |
+          set -euo pipefail
+          gh run download 47610754933 -n "collective-source-$GROUP" -D input
+          gh run download 47610754933 -n collective-source-manifest -D manifest
+          (cd frozen && sha256sum -c SHA256SUMS)
+          chmod +x frozen/ix
+          mkdir encoded
+          python3 - <<'PY'
+          import hashlib,json,os,pathlib,subprocess
+          P=pathlib.Path
+          m=json.loads(P('manifest/SOURCE.json').read_text());assert m['source_sha256']=='159b85351e5f76e60cbe32e04c677847a9ecba3adc79addab6f4c6c7aa3744bc'
+          def sha(p):
+              with p.open('rb') as f:return hashlib.file_digest(f,'sha256').hexdigest()
+          for i in range(10*int(os.environ['GROUP']),10*int(os.environ['GROUP'])+10):
+              p=P(f'input/{i:03}.raw');r=m['rows'][i]
+              assert p.stat().st_size==10000000 and sha(p)==r['sha256']
+              a=P(f'encoded/{i:03}.arc')
+              with p.open('rb') as f,a.open('wb') as o:
+                  subprocess.run(['frozen/ix','real-encode','frozen/glyph.bin','frozen/g2.bank','cold'],stdin=f,stdout=o,check=True)
+              assert 0<a.stat().st_size<=16000000
+              print(f'RECORD|index={i}|archive={a.stat().st_size}|sha256={sha(a)}|json=0',flush=True)
+              p.unlink()
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: omega-collective-body-${{ matrix.group }}
+          path: encoded/
+          compression-level: 0
+  pack:
+    needs: encode
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: omega-collective-frozen
+          path: frozen
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: omega-collective-body-*
+          path: encoded
+      - name: Freeze original bootstrap and complete codex; charge every member
+        run: |
+          set -euo pipefail
+          gh run download 47610754933 -n collective-source-manifest -D manifest
+          mkdir root receipts
+          (cd frozen && sha256sum -c SHA256SUMS)
+          python3 - <<'PY'
+          import hashlib,struct,pathlib,subprocess,shutil,json
+          P=pathlib.Path
+          def sha(p):
+              with p.open('rb') as f:return hashlib.file_digest(f,'sha256').hexdigest()
+          def u(x):return struct.pack('<Q',x)
+          def member(f,p):
+              f.write(u(p.stat().st_size)+sha(p).encode())
+              with p.open('rb') as v:shutil.copyfileobj(v,f)
+          m=json.loads(P('manifest/SOURCE.json').read_text())
+          assert m['source_bytes']==1000000000 and m['source_sha256']=='159b85351e5f76e60cbe32e04c677847a9ecba3adc79addab6f4c6c7aa3744bc'
+          with P('machine.raw').open('wb') as o:
+              o.write(b'COLTOOL1')
+              for n in ['ix','glyph.bin','g2.bank']:member(o,P('frozen')/n)
+          with P('machine.xz').open('wb') as o:subprocess.run(['xz','-6','-c','machine.raw'],stdout=o,check=True)
+          raw=P('machine.raw');z=P('machine.xz');total=0
+          shutil.copyfile('frozen/bootstrap','root/bootstrap')
+          with P('root/collective.codex').open('wb') as o:
+              o.write(b'COLMCH01'+bytes([1])+u(raw.stat().st_size)+sha(raw).encode()+u(z.stat().st_size)+sha(z).encode()+u(0)+b'0'*64)
+              with z.open('rb') as f:shutil.copyfileobj(f,o)
+              o.write(b'COLBODY1'+u(1000000000)+m['source_sha256'].encode()+u(100))
+              for i,r in enumerate(m['rows']):
+                  assert r['index']==i and r['bytes']==10000000
+                  a=P(f'encoded/omega-collective-body-{i//10}/{i:03}.arc')
+                  o.write(u(r['bytes'])+r['sha256'].encode());member(o,a);total+=a.stat().st_size
+          paid=sum(p.stat().st_size for p in P('root').iterdir())
+          print(f'OMEGA_FREEZE|paid={paid}|body={total}|baseline=274450653|delta={paid-274450653}|bpc_numerator={paid*8}|bpc_denominator=1000000000|training_prefix_included=1|json=0')
+          PY
+          (cd root && sha256sum bootstrap collective.codex) > receipts/ROOT.sha256
+          stat -c '%n %s' root/* > receipts/SIZES.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: omega-collective-root
+          path: root/
+          compression-level: 0
+      - uses: actions/upload-artifact@v4
+        with:
+          name: omega-collective-root-receipt
+          path: receipts/
+  play:
+    needs: pack
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: omega-collective-root
+          path: root
+      - uses: actions/download-artifact@v4
+        with:
+          name: omega-collective-root-receipt
+          path: receipts
+      - name: Fresh offline full PLAY with original bootstrap and decoder
+        run: |
+          set -euo pipefail
+          cd root
+          test "$(find . -maxdepth 1 -type f | wc -l)" = 2
+          sha256sum -c ../receipts/ROOT.sha256
+          chmod +x bootstrap
+          sudo unshare --net -- setpriv --reuid="$(id -u)" --regid="$(id -g)" --init-groups env -i PATH=/usr/bin:/bin HOME="$PWD" ./bootstrap play collective.codex enwik9 | tee ../receipts/PLAY.hbp
+          test "$(stat -c %s enwik9)" = 1000000000
+          printf '%s  %s\n' 159b85351e5f76e60cbe32e04c677847a9ecba3adc79addab6f4c6c7aa3744bc enwik9 | sha256sum -c -
+          test "$(grep -c '^COLLECTIVE_BODY_PLAY|.*exact=1' ../receipts/PLAY.hbp)" = 100
+          rm enwik9
+          paid=$(($(stat -c %s bootstrap)+$(stat -c %s collective.codex)))
+          printf 'OMEGA_COLLECTIVE|status=PASS|raw=1000000000|paid=%s|baseline=274450653|delta=%s|bpc_numerator=%s|bpc_denominator=1000000000|network_isolated=1|training_read=0|host_xz_sha256sum=1|json=0\n' "$paid" "$((paid-274450653))" "$((paid*8))" | tee ../receipts/ACCEPT.hbp
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: omega-collective-full-acceptance
+          path: receipts/
