@@ -5,7 +5,6 @@ on:
       - 'research/acer-contract/cipc05_inputs.py'
       - 'research/acer-contract/cipc05_play.py'
       - 'research/acer-contract/cipc05_participants.py'
-      - '.github/workflows/cipc05-participants.yml'
   workflow_dispatch:
 permissions:
   contents: read
@@ -89,7 +88,7 @@ jobs:
           set -euo pipefail
           test ! -e participant-input && test ! -e previous && test ! -e models && test ! -e work
           (cd participant-result && sha256sum -c SHA256SUMS)
-          python3 research/acer-contract/cipc02_generation_play.py
+          python3 research/acer-contract/cipc05_play.py
           sha256sum PARTICIPANT-PLAY.json > PARTICIPANT-PLAY.sha256
       - uses: actions/upload-artifact@v4
         with:
