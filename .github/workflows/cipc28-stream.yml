@@ -1,0 +1,80 @@
+name: CIPC28 continuous 64-bit streaming Crown gate
+on:
+  pull_request:
+    paths:
+      - 'contest/cipc28*'
+      - '.github/workflows/cipc28-stream.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  parity:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          repository: JesseBrown1980/P-NP
+          ref: f4c73fb630c38fc05628be2e6ff7a78643167867
+          path: upstream-pnp
+          persist-credentials: false
+          sparse-checkout: |
+            native/src/prism.rs
+            policy/PRISM_SOURCE_PIN.hbi
+          sparse-checkout-cone-mode: false
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          repository: JesseBrown1980/Quant-anything-0-loss
+          ref: e979ebe114f32c5b6ab9c2325e252c4b8ce28ddd
+          path: upstream-crown
+          persist-credentials: false
+          sparse-checkout: crown-codec/rust/variants/vc65.rs
+          sparse-checkout-cone-mode: false
+      - name: Build and verify 64-bit address boundaries
+        run: bash contest/cipc28-build.sh
+      - name: Authenticate prior runtime and source tools
+        run: |
+          set -euo pipefail
+          gh run download 47597452876 -n cipc26-runtime -D bundle
+          gh run download 47597452876 -n cipc26-source-tools -D source-tools
+          (cd bundle && sha256sum -c SHA256SUMS)
+          (cd source-tools && sha256sum -c SHA256SUMS)
+          chmod +x bundle/crown source-tools/quant
+      - name: Verify continuous range-wire and predictor parity with real old-history reads
+        run: |
+          set -euo pipefail
+          python3 contest/cipc28_gate.py encode
+          (cd stream-result && sha256sum * > SHA256SUMS)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: cipc28-stream-parity
+          path: stream-result/
+          retention-days: 90
+  play:
+    needs: parity
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - uses: actions/download-artifact@v4
+        with:
+          name: cipc28-stream-parity
+          path: stream-result
+      - name: Restore using only archives, runtime and paid key with different cache size
+        run: |
+          set -euo pipefail
+          (cd stream-result && sha256sum -c SHA256SUMS)
+          python3 contest/cipc28_gate.py play
+          (cd stream-play && sha256sum * > SHA256SUMS)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: cipc28-stream-play
+          path: stream-play/
+          retention-days: 90
