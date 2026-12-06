@@ -77,6 +77,14 @@ jobs:
           s=s.replace(marker,' if a.len()==6&&a[1].starts_with("continuous-"){return cont_cli(&a[1],&a[2],&a[3],&a[4],&a[5]);}\n'+marker)
           s+='\n'+Path('overlay/research/acer-contract/collective_continuous.rs').read_text()
           Path('work/continuous.rs').write_text(s)
+          # Expose the existing streaming SHA helper to its parent module.
+          # Visibility only; the hash implementation is unchanged.
+          p=Path('work/room_core.rs');t=p.read_text()
+          a=t.index('struct Sha256 {');b=t.index('fn sha_of_file(',a)
+          h=t[a:b]
+          for old,new in [('struct Sha256 {','pub(super) struct Sha256 {'),('    fn new()','    pub(super) fn new()'),('    fn update(','    pub(super) fn update('),('    fn hex(','    pub(super) fn hex(')]:
+              assert h.count(old)==1;h=h.replace(old,new)
+          p.write_text(t[:a]+h+t[b:])
           PY
           rustup run 1.81.0 clippy-driver --edition=2021 -O -C strip=symbols -F unsafe_code -F clippy::float_arithmetic -F clippy::float_cmp -F clippy::cast_precision_loss work/continuous.rs -o root/decoder
           gh run download 47587277405 -n cipc16-unified-population -D population
