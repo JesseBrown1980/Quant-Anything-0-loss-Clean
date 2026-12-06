@@ -1,0 +1,66 @@
+name: Rainbonty accepted Collective Crown full PLAY
+on:
+  push:
+    branches: [research/rainbonty-crown-replay-20261206]
+    paths: ['.github/workflows/rainbonty-crown-replay.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  full-play:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - name: Obtain only original accepted two-file Crown package
+        run: |
+          set -euo pipefail
+          mkdir -p receipts
+          gh run download 47610754933 -n collective-enwik9-root -D root
+          test "$(find root -maxdepth 1 -type f | wc -l)" = 2
+          test "$(stat -c %s root/bootstrap)" = 453096
+          test "$(stat -c %s root/collective.codex)" = 273997557
+          (cd root && printf '%s\n' 'ba482427fc6a1ced3a7fc91dae254547abb0f62e68a7c04c624dbb1f406b2ce5  bootstrap' 'a804a184c0fa990f7e0e4c6d3b91368247495c757aab56c67a402112874bedf8  collective.codex' | sha256sum -c -)
+          chmod 700 root/bootstrap
+      - name: Isolated fresh full corpus PLAY; no training or original corpus
+        run: |
+          set -euo pipefail
+          cd root
+          sudo unshare --net -- setpriv --reuid="$(id -u)" --regid="$(id -g)" --init-groups env -i PATH=/usr/bin:/bin HOME="$PWD" /usr/bin/time -v -o ../receipts/PLAY.time ./bootstrap play collective.codex enwik9 | tee ../receipts/PLAY.hbp
+          test "$(stat -c %s enwik9)" = 1000000000
+          printf '%s  %s\n' 159b85351e5f76e60cbe32e04c677847a9ecba3adc79addab6f4c6c7aa3744bc enwik9 | sha256sum -c -
+          test "$(grep -c '^COLLECTIVE_BODY_PLAY|.*exact=1' ../receipts/PLAY.hbp)" = 100
+          grep -F 'COLLECTIVE_MACHINE_PLAY|status=PASS|machine_sha256=a48d6a0c45133e04f97fdf9a004a4b4577d03bd287249e49484bcab4134a5318' ../receipts/PLAY.hbp
+          grep -F 'COLLECTIVE_FULL_PLAY|status=PASS|bytes=1000000000|sha256=159b85351e5f76e60cbe32e04c677847a9ecba3adc79addab6f4c6c7aa3744bc' ../receipts/PLAY.hbp
+          rm enwik9
+          test "$(find . -maxdepth 1 -type f | wc -l)" = 2
+          printf 'RAINBONTY_REPLAY|status=PASS|source_run=47610754933|raw=1000000000|paid=274450653|bpc_numerator=2195605224|bpc_denominator=1000000000|glyph=3080|g2=138|source_read=0|training_read=0|network_isolated=1|xz_host=1|sha256sum_host=1|gt256_equivalence=NOT_ESTABLISHED|trained_gnn_in_codec=NOT_ESTABLISHED|json=0\n' | tee ../receipts/ACCEPT.hbp
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: rainbonty-full-crown-replay-receipts
+          path: receipts/
+  prior-key:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - name: Regenerate July 27 original prior key from recorded source address
+        run: |
+          set -euo pipefail
+          mkdir receipts
+          curl -fL --retry 3 https://mattmahoney.net/dc/enwik8.zip -o enwik8.zip
+          unzip -p enwik8.zip enwik8 > enwik8
+          test "$(stat -c %s enwik8)" = 100000000
+          sha256sum enwik8 > receipts/SOURCE.sha256
+          dd if=enwik8 of=prior3174.bin bs=1 skip=90000000 count=3174 status=none
+          test "$(stat -c %s prior3174.bin)" = 3174
+          printf '%s  %s\n' 1be91cb748b2b364c1f9f4dca1e7a89bcd8840e5e179e494dc611452be6556fd prior3174.bin | sha256sum -c -
+          echo 'PRIOR_REGEN|status=PASS|bytes=3174|origin=enwik8|offset=90000000|source_required=1|whole_corpus_hash=recorded_not_pinned|json=0' | tee receipts/PRIOR.hbp
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: rainbonty-original-prior-key-receipt
+          path: receipts/
