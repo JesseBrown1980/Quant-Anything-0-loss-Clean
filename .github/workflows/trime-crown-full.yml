@@ -1,0 +1,180 @@
+name: Trime Crown exact full enwik9 tournament
+on:
+  push:
+    branches: [research/rainbonty-crown-replay-20261206]
+    paths: ['.github/workflows/trime-crown-full.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  freeze:
+    runs-on: ubuntu-24.04
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Verify exact integer Trime algebra and recover original frozen Crown
+        run: |
+          set -euo pipefail
+          mkdir frozen receipts
+          rustup toolchain install 1.81.0 --profile minimal --component clippy
+          rustup run 1.81.0 clippy-driver --edition=2021 -O -C strip=symbols -F unsafe_code -F clippy::float_arithmetic -F clippy::float_cmp -F clippy::cast_precision_loss research/acer-contract/trime_crown.rs -o frozen/trime
+          frozen/trime check | tee receipts/ALGEBRA.hbp
+          gh run download 47587277405 -n cipc16-unified-population -D original
+          (cd original && sha256sum -c SHA256SUMS)
+          cp original/{ix,glyph.bin,g2.bank} frozen/
+          printf '%s\n' 'de28e0a2fb34dd868fb4f832970b42bd1e4e36650fddb51c9a52bdfbc5789e77  frozen/ix' '2eb8f14a9d19bc13decd495767367aa936e100b6ca2b79487ab37f36a19f4fae  frozen/glyph.bin' '0e939bbf71b9c72b22a387e730b847913acc8b72323c5078170b8be28aa073e3  frozen/g2.bank' | sha256sum -c -
+          (cd frozen && sha256sum ix glyph.bin g2.bank trime) > receipts/FROZEN.sha256
+      - uses: actions/upload-artifact@v4
+        with:
+          name: trime-frozen
+          path: frozen/
+      - uses: actions/upload-artifact@v4
+        with:
+          name: trime-algebra
+          path: receipts/
+  encode:
+    needs: freeze
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        group: [0,1,2,3,4,5,6,7,8,9]
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      GROUP: ${{ matrix.group }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: trime-frozen
+          path: frozen
+      - uses: actions/download-artifact@v4
+        with:
+          name: trime-algebra
+          path: receipts
+      - name: Run both exact routing variants on every record with original codec
+        run: |
+          set -euo pipefail
+          (cd frozen && sha256sum -c ../receipts/FROZEN.sha256)
+          chmod 700 frozen/{ix,trime}
+          gh run download 47610754933 -n "collective-source-$GROUP" -D input
+          gh run download 47610754933 -n collective-source-manifest -D manifest
+          mkdir encoded
+          python3 - <<'PY'
+          import pathlib,os,hashlib,json,subprocess,time
+          P=pathlib.Path
+          def sha(p):
+              with p.open('rb') as f:return hashlib.file_digest(f,'sha256').hexdigest()
+          m=json.loads(P('manifest/SOURCE.json').read_text())
+          assert m['source_bytes']==1000000000 and m['source_sha256']=='159b85351e5f76e60cbe32e04c677847a9ecba3adc79addab6f4c6c7aa3744bc'
+          for i in range(10*int(os.environ['GROUP']),10*int(os.environ['GROUP'])+10):
+              raw=P(f'input/{i:03}.raw');r=m['rows'][i]
+              assert raw.stat().st_size==10000000 and sha(raw)==r['sha256'] and r['index']==i
+              for mode in (1,2):
+                  dest=P(f'encoded/{mode}-{i:03}.arc')
+                  t=time.monotonic_ns()
+                  with raw.open('rb') as f,open('routed','wb') as o:
+                      subprocess.run(['frozen/trime','route',str(mode)],stdin=f,stdout=o,check=True)
+                  assert P('routed').stat().st_size==10000000
+                  with open('routed','rb') as f,open('back','wb') as o:
+                      subprocess.run(['frozen/trime','unroute',str(mode)],stdin=f,stdout=o,check=True)
+                  assert sha(P('back'))==r['sha256']
+                  with open('routed','rb') as f,dest.open('wb') as o:
+                      subprocess.run(['frozen/ix','real-encode','frozen/glyph.bin','frozen/g2.bank','cold'],stdin=f,stdout=o,check=True)
+                  assert 0<dest.stat().st_size<=16000000
+                  print(f'TRIME_ENCODE|mode={mode}|index={i}|bytes={dest.stat().st_size}|elapsed_ns={time.monotonic_ns()-t}|sha256={sha(dest)}|json=0',flush=True)
+                  P('routed').unlink();P('back').unlink()
+              raw.unlink()
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: trime-body-${{ matrix.group }}
+          path: encoded/
+          compression-level: 0
+  pack:
+    needs: encode
+    runs-on: ubuntu-24.04
+    strategy:
+      matrix:
+        mode: [1,2]
+    env:
+      MODE: ${{ matrix.mode }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: trime-frozen
+          path: root
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: trime-body-*
+          path: encoded
+      - name: Freeze charged archive and original decoder dependencies
+        run: |
+          set -euo pipefail
+          mkdir receipts
+          python3 - <<'PY'
+          import pathlib,struct,shutil,os
+          P=pathlib.Path;mode=int(os.environ['MODE'])
+          assert set(p.name for p in P('root').iterdir())=={'ix','glyph.bin','g2.bank','trime'}
+          total=0
+          with P('root/archive').open('wb') as o:
+              o.write(b'TRIMEC01'+bytes([mode])+struct.pack('<Q',100))
+              for i in range(100):
+                  p=P(f'encoded/trime-body-{i//10}/{mode}-{i:03}.arc')
+                  n=p.stat().st_size;assert 0<n<=16000000
+                  o.write(struct.pack('<Q',n))
+                  with p.open('rb') as f:shutil.copyfileobj(f,o)
+                  total+=n
+          paid=sum(p.stat().st_size for p in P('root').iterdir())
+          line=f'TRIME_FREEZE|mode={mode}|raw=1000000000|body={total}|original_body=273766036|body_delta={total-273766036}|paid={paid}|baseline_paid=274450653|bpc_numerator={8*paid}|bpc_denominator=1000000000|json=0'
+          print(line);P('receipts/FREEZE.hbp').write_text(line+'\n')
+          PY
+          (cd root && sha256sum ix glyph.bin g2.bank trime archive) > receipts/ROOT.sha256
+      - uses: actions/upload-artifact@v4
+        with:
+          name: trime-root-${{ matrix.mode }}
+          path: root/
+          compression-level: 0
+      - uses: actions/upload-artifact@v4
+        with:
+          name: trime-freeze-${{ matrix.mode }}
+          path: receipts/
+  play:
+    needs: pack
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    strategy:
+      matrix:
+        mode: [1,2]
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: trime-root-${{ matrix.mode }}
+          path: root
+      - uses: actions/download-artifact@v4
+        with:
+          name: trime-freeze-${{ matrix.mode }}
+          path: receipts
+      - name: Independent network isolated full PLAY; no training or original source
+        run: |
+          set -euo pipefail
+          cd root
+          test "$(find . -maxdepth 1 -type f | wc -l)" = 5
+          sha256sum -c ../receipts/ROOT.sha256
+          chmod 700 trime ix
+          sudo unshare --net -- setpriv --reuid="$(id -u)" --regid="$(id -g)" --init-groups env -i PATH=/usr/bin:/bin HOME="$PWD" /usr/bin/time -v -o ../receipts/PLAY.time ./trime play archive restored | tee ../receipts/PLAY.hbp
+          test "$(stat -c %s restored)" = 1000000000
+          printf '%s  %s\n' 159b85351e5f76e60cbe32e04c677847a9ecba3adc79addab6f4c6c7aa3744bc restored | sha256sum -c -
+          test "$(grep -c '^TRIME_RECORD|' ../receipts/PLAY.hbp)" = 100
+          rm restored
+          cat ../receipts/FREEZE.hbp
+          echo 'TRIME_ACCEPT|status=PASS|mode=${{ matrix.mode }}|raw=1000000000|records=100|network_isolated=1|training_read=0|json=0' | tee ../receipts/ACCEPT.hbp
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: trime-accept-${{ matrix.mode }}
+          path: receipts/
