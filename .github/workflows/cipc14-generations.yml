@@ -1,0 +1,346 @@
+name: CIPC14 persistent collective generations 4 8 16
+on:
+  pull_request:
+    paths:
+      - 'research/acer-contract/cipc14_*.py'
+      - '.github/workflows/cipc14-generations.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  generation-4:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 360
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Authenticate four pilot participants from pinned inventory
+        run: |
+          set -euo pipefail
+          gh run download 47558141183 -n cipc03-inventory -D expanded-inventory
+          (cd expanded-inventory && sha256sum -c SHA256SUMS)
+          python3 research/acer-contract/cipc10_inputs.py
+      - name: Compile existing native GNN FNN Quant8 and reversible learning stack
+        run: |
+          set -euo pipefail
+          gh run download 47509194925 -n cross-generation-3 -D previous
+          gh run download 47001690946 -n acer-all-neural-inference -D models
+          sed 's#  work/#  models/#' models/L012.sha256 | sha256sum -c -
+          test "$(git hash-object research/gnn-residual/gnn_fixed.rs)" = b120b81c47d2b38dc272ff5ec60fd461d8e948f7
+          rustup toolchain install 1.81.0 --profile minimal --component clippy
+          rustup run 1.81.0 clippy-driver --edition=2021 -O -F unsafe_code -F clippy::float_arithmetic -F clippy::float_cmp -F clippy::cast_precision_loss research/acer-contract/l012_rank.rs -o l012-rank
+          mkdir -p neural-src
+          cp research/gnn-residual/gnn_fixed.rs research/acer-contract/l4_ix_rank.rs neural-src/
+          rustup run 1.81.0 clippy-driver --edition=2021 -O -F unsafe_code -F clippy::float_arithmetic -F clippy::float_cmp -F clippy::cast_precision_loss neural-src/l4_ix_rank.rs -o l4-ix-rank
+          test "$(git hash-object research/joined-quant/main.rs)" = 127df32db37bacc5ef9610bf8fd226014927c50d
+          test "$(git hash-object research/joined-quant/path2.rs)" = c62cf03000b6dade20362b1baacea429d281e031
+          test "$(git hash-object research/joined-quant/omega_operator_catalog.rs)" = 1535e158b21b1c2b9ece4dce84e0e9779498ec19
+          mkdir -p quant-src
+          cp research/joined-quant/{path2.rs,omega_operator_catalog.rs} quant-src/
+          sed 's/^fn main()/fn joined_main()/' research/joined-quant/main.rs > quant-src/quant8.rs
+          cat research/acer-contract/quant8_ix_rank.rs >> quant-src/quant8.rs
+          rustup run 1.81.0 clippy-driver --edition=2021 -O -F unsafe_code -F clippy::float_arithmetic -F clippy::float_cmp -F clippy::cast_precision_loss quant-src/quant8.rs -o quant8-ix-rank
+          mkdir work
+          test "$(git hash-object research/acer-contract/context_mixer.rs)" = 85ef4d15f084896661076044dbc625decc952d4d
+          test "$(git hash-object research/acer-contract/learned_glyph_sync.rs)" = 7dc2ed9da11bf9eedafdb233e77b387323fa8d05
+          test "$(git hash-object research/acer-contract/ix_chain.rs)" = fce9b6223d7828f531e365a83e07dddf9e04e720
+          test "$(git hash-object rust/src/main.rs)" = c836e8f0fc478d641c9fee00f38b5be6d5ba20c4
+          test "$(git hash-object research/joined-quant/path2.rs)" = c62cf03000b6dade20362b1baacea429d281e031
+          rustup toolchain install 1.81.0 --profile minimal --component clippy
+          cp rust/src/main.rs work/room_core.rs
+          cat research/acer-contract/sync_range.rs >> work/room_core.rs
+          cp research/joined-quant/path2.rs work/
+          sed 's/^fn main()/fn previous_sync_main()/' research/acer-contract/sync_online.rs > work/ix.rs
+          python3 research/acer-contract/ix_build.py
+          python3 research/acer-contract/wide_live_learning.py build
+          rustup run 1.81.0 clippy-driver --edition=2021 -O -C strip=symbols -F unsafe_code -F clippy::float_arithmetic -F clippy::float_cmp -F clippy::cast_precision_loss work/ix-wide-live.rs -o work/ix-wide-live
+          rustup run 1.81.0 clippy-driver --edition=2021 -O -C strip=symbols -F unsafe_code -F clippy::float_arithmetic -F clippy::float_cmp -F clippy::cast_precision_loss work/ix-wide-pack.rs -o work/ix-wide-pack
+      - name: Build warm live learner and independent playback
+        run: |
+          set -euo pipefail
+          python3 research/acer-contract/cipc10_build.py
+          rustup run 1.81.0 clippy-driver --edition=2021 -O -C strip=symbols -F unsafe_code -F clippy::float_arithmetic -F clippy::float_cmp -F clippy::cast_precision_loss work/ix-warm-live.rs -o work/ix-warm-live
+          rustup run 1.81.0 clippy-driver --edition=2021 -O -C strip=symbols -F unsafe_code -F clippy::float_arithmetic -F clippy::float_cmp -F clippy::cast_precision_loss work/ix-warm-play.rs -o work/ix-warm-play
+      - name: Authenticate accepted generation 2
+        run: |
+          set -euo pipefail
+          gh run download 47573095378 -n cipc10-warm-exchange-packages -D prior-generation
+          gh run download 47573095378 -n cipc10-warm-exchange-play -D prior-accept
+      - name: Require previous independent acceptance and exact frozen members
+        run: |
+          set -euo pipefail
+          (cd prior-generation && sha256sum -c SHA256SUMS)
+          (cd prior-accept && sha256sum -c WARM-PILOT-PLAY.sha256)
+          python3 - <<'PY'
+          import json
+          r=json.load(open("prior-generation/RESULT.json"))
+          a=json.load(open("prior-accept/WARM-PILOT-PLAY.json"))
+          assert a["independent_exact_packages"]==16 and all(a[k]==v for k,v in r.items())
+          PY
+      - name: Continue warm lineages through generation 4
+        run: |
+          set -euo pipefail
+          python3 research/acer-contract/cipc14_generations.py 2 4
+          cp participant-input/INPUT.json pilot-result/
+          (cd pilot-result && sha256sum * > SHA256SUMS)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: cipc14-generation-4
+          path: pilot-result/
+          retention-days: 14
+  play-4:
+    needs: generation-4
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: cipc14-generation-4
+          path: pilot-result
+      - name: Independently verify all sixteen generation 4 streams
+        run: |
+          set -euo pipefail
+          test ! -e participant-input && test ! -e previous && test ! -e models && test ! -e work
+          (cd pilot-result && sha256sum -c SHA256SUMS)
+          python3 research/acer-contract/cipc14_play.py
+          sha256sum WARM-PILOT-PLAY.json > WARM-PILOT-PLAY.sha256
+      - uses: actions/upload-artifact@v4
+        with:
+          name: cipc14-play-4
+          path: |
+            WARM-PILOT-PLAY.json
+            WARM-PILOT-PLAY.sha256
+          retention-days: 14
+  generation-8:
+    needs: play-4
+    runs-on: ubuntu-24.04
+    timeout-minutes: 360
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Authenticate four pilot participants from pinned inventory
+        run: |
+          set -euo pipefail
+          gh run download 47558141183 -n cipc03-inventory -D expanded-inventory
+          (cd expanded-inventory && sha256sum -c SHA256SUMS)
+          python3 research/acer-contract/cipc10_inputs.py
+      - name: Compile existing native GNN FNN Quant8 and reversible learning stack
+        run: |
+          set -euo pipefail
+          gh run download 47509194925 -n cross-generation-3 -D previous
+          gh run download 47001690946 -n acer-all-neural-inference -D models
+          sed 's#  work/#  models/#' models/L012.sha256 | sha256sum -c -
+          test "$(git hash-object research/gnn-residual/gnn_fixed.rs)" = b120b81c47d2b38dc272ff5ec60fd461d8e948f7
+          rustup toolchain install 1.81.0 --profile minimal --component clippy
+          rustup run 1.81.0 clippy-driver --edition=2021 -O -F unsafe_code -F clippy::float_arithmetic -F clippy::float_cmp -F clippy::cast_precision_loss research/acer-contract/l012_rank.rs -o l012-rank
+          mkdir -p neural-src
+          cp research/gnn-residual/gnn_fixed.rs research/acer-contract/l4_ix_rank.rs neural-src/
+          rustup run 1.81.0 clippy-driver --edition=2021 -O -F unsafe_code -F clippy::float_arithmetic -F clippy::float_cmp -F clippy::cast_precision_loss neural-src/l4_ix_rank.rs -o l4-ix-rank
+          test "$(git hash-object research/joined-quant/main.rs)" = 127df32db37bacc5ef9610bf8fd226014927c50d
+          test "$(git hash-object research/joined-quant/path2.rs)" = c62cf03000b6dade20362b1baacea429d281e031
+          test "$(git hash-object research/joined-quant/omega_operator_catalog.rs)" = 1535e158b21b1c2b9ece4dce84e0e9779498ec19
+          mkdir -p quant-src
+          cp research/joined-quant/{path2.rs,omega_operator_catalog.rs} quant-src/
+          sed 's/^fn main()/fn joined_main()/' research/joined-quant/main.rs > quant-src/quant8.rs
+          cat research/acer-contract/quant8_ix_rank.rs >> quant-src/quant8.rs
+          rustup run 1.81.0 clippy-driver --edition=2021 -O -F unsafe_code -F clippy::float_arithmetic -F clippy::float_cmp -F clippy::cast_precision_loss quant-src/quant8.rs -o quant8-ix-rank
+          mkdir work
+          test "$(git hash-object research/acer-contract/context_mixer.rs)" = 85ef4d15f084896661076044dbc625decc952d4d
+          test "$(git hash-object research/acer-contract/learned_glyph_sync.rs)" = 7dc2ed9da11bf9eedafdb233e77b387323fa8d05
+          test "$(git hash-object research/acer-contract/ix_chain.rs)" = fce9b6223d7828f531e365a83e07dddf9e04e720
+          test "$(git hash-object rust/src/main.rs)" = c836e8f0fc478d641c9fee00f38b5be6d5ba20c4
+          test "$(git hash-object research/joined-quant/path2.rs)" = c62cf03000b6dade20362b1baacea429d281e031
+          rustup toolchain install 1.81.0 --profile minimal --component clippy
+          cp rust/src/main.rs work/room_core.rs
+          cat research/acer-contract/sync_range.rs >> work/room_core.rs
+          cp research/joined-quant/path2.rs work/
+          sed 's/^fn main()/fn previous_sync_main()/' research/acer-contract/sync_online.rs > work/ix.rs
+          python3 research/acer-contract/ix_build.py
+          python3 research/acer-contract/wide_live_learning.py build
+          rustup run 1.81.0 clippy-driver --edition=2021 -O -C strip=symbols -F unsafe_code -F clippy::float_arithmetic -F clippy::float_cmp -F clippy::cast_precision_loss work/ix-wide-live.rs -o work/ix-wide-live
+          rustup run 1.81.0 clippy-driver --edition=2021 -O -C strip=symbols -F unsafe_code -F clippy::float_arithmetic -F clippy::float_cmp -F clippy::cast_precision_loss work/ix-wide-pack.rs -o work/ix-wide-pack
+      - name: Build warm live learner and independent playback
+        run: |
+          set -euo pipefail
+          python3 research/acer-contract/cipc10_build.py
+          rustup run 1.81.0 clippy-driver --edition=2021 -O -C strip=symbols -F unsafe_code -F clippy::float_arithmetic -F clippy::float_cmp -F clippy::cast_precision_loss work/ix-warm-live.rs -o work/ix-warm-live
+          rustup run 1.81.0 clippy-driver --edition=2021 -O -C strip=symbols -F unsafe_code -F clippy::float_arithmetic -F clippy::float_cmp -F clippy::cast_precision_loss work/ix-warm-play.rs -o work/ix-warm-play
+      - uses: actions/download-artifact@v4
+        with:
+          name: cipc14-generation-4
+          path: prior-generation
+      - uses: actions/download-artifact@v4
+        with:
+          name: cipc14-play-4
+          path: prior-accept
+      - name: Require previous independent acceptance and exact frozen members
+        run: |
+          set -euo pipefail
+          (cd prior-generation && sha256sum -c SHA256SUMS)
+          (cd prior-accept && sha256sum -c WARM-PILOT-PLAY.sha256)
+          python3 - <<'PY'
+          import json
+          r=json.load(open("prior-generation/RESULT.json"))
+          a=json.load(open("prior-accept/WARM-PILOT-PLAY.json"))
+          assert a["independent_exact_packages"]==16 and all(a[k]==v for k,v in r.items())
+          PY
+      - name: Continue warm lineages through generation 8
+        run: |
+          set -euo pipefail
+          python3 research/acer-contract/cipc14_generations.py 4 8
+          cp participant-input/INPUT.json pilot-result/
+          (cd pilot-result && sha256sum * > SHA256SUMS)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: cipc14-generation-8
+          path: pilot-result/
+          retention-days: 14
+  play-8:
+    needs: generation-8
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: cipc14-generation-8
+          path: pilot-result
+      - name: Independently verify all sixteen generation 8 streams
+        run: |
+          set -euo pipefail
+          test ! -e participant-input && test ! -e previous && test ! -e models && test ! -e work
+          (cd pilot-result && sha256sum -c SHA256SUMS)
+          python3 research/acer-contract/cipc14_play.py
+          sha256sum WARM-PILOT-PLAY.json > WARM-PILOT-PLAY.sha256
+      - uses: actions/upload-artifact@v4
+        with:
+          name: cipc14-play-8
+          path: |
+            WARM-PILOT-PLAY.json
+            WARM-PILOT-PLAY.sha256
+          retention-days: 14
+  generation-16:
+    needs: play-8
+    runs-on: ubuntu-24.04
+    timeout-minutes: 360
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Authenticate four pilot participants from pinned inventory
+        run: |
+          set -euo pipefail
+          gh run download 47558141183 -n cipc03-inventory -D expanded-inventory
+          (cd expanded-inventory && sha256sum -c SHA256SUMS)
+          python3 research/acer-contract/cipc10_inputs.py
+      - name: Compile existing native GNN FNN Quant8 and reversible learning stack
+        run: |
+          set -euo pipefail
+          gh run download 47509194925 -n cross-generation-3 -D previous
+          gh run download 47001690946 -n acer-all-neural-inference -D models
+          sed 's#  work/#  models/#' models/L012.sha256 | sha256sum -c -
+          test "$(git hash-object research/gnn-residual/gnn_fixed.rs)" = b120b81c47d2b38dc272ff5ec60fd461d8e948f7
+          rustup toolchain install 1.81.0 --profile minimal --component clippy
+          rustup run 1.81.0 clippy-driver --edition=2021 -O -F unsafe_code -F clippy::float_arithmetic -F clippy::float_cmp -F clippy::cast_precision_loss research/acer-contract/l012_rank.rs -o l012-rank
+          mkdir -p neural-src
+          cp research/gnn-residual/gnn_fixed.rs research/acer-contract/l4_ix_rank.rs neural-src/
+          rustup run 1.81.0 clippy-driver --edition=2021 -O -F unsafe_code -F clippy::float_arithmetic -F clippy::float_cmp -F clippy::cast_precision_loss neural-src/l4_ix_rank.rs -o l4-ix-rank
+          test "$(git hash-object research/joined-quant/main.rs)" = 127df32db37bacc5ef9610bf8fd226014927c50d
+          test "$(git hash-object research/joined-quant/path2.rs)" = c62cf03000b6dade20362b1baacea429d281e031
+          test "$(git hash-object research/joined-quant/omega_operator_catalog.rs)" = 1535e158b21b1c2b9ece4dce84e0e9779498ec19
+          mkdir -p quant-src
+          cp research/joined-quant/{path2.rs,omega_operator_catalog.rs} quant-src/
+          sed 's/^fn main()/fn joined_main()/' research/joined-quant/main.rs > quant-src/quant8.rs
+          cat research/acer-contract/quant8_ix_rank.rs >> quant-src/quant8.rs
+          rustup run 1.81.0 clippy-driver --edition=2021 -O -F unsafe_code -F clippy::float_arithmetic -F clippy::float_cmp -F clippy::cast_precision_loss quant-src/quant8.rs -o quant8-ix-rank
+          mkdir work
+          test "$(git hash-object research/acer-contract/context_mixer.rs)" = 85ef4d15f084896661076044dbc625decc952d4d
+          test "$(git hash-object research/acer-contract/learned_glyph_sync.rs)" = 7dc2ed9da11bf9eedafdb233e77b387323fa8d05
+          test "$(git hash-object research/acer-contract/ix_chain.rs)" = fce9b6223d7828f531e365a83e07dddf9e04e720
+          test "$(git hash-object rust/src/main.rs)" = c836e8f0fc478d641c9fee00f38b5be6d5ba20c4
+          test "$(git hash-object research/joined-quant/path2.rs)" = c62cf03000b6dade20362b1baacea429d281e031
+          rustup toolchain install 1.81.0 --profile minimal --component clippy
+          cp rust/src/main.rs work/room_core.rs
+          cat research/acer-contract/sync_range.rs >> work/room_core.rs
+          cp research/joined-quant/path2.rs work/
+          sed 's/^fn main()/fn previous_sync_main()/' research/acer-contract/sync_online.rs > work/ix.rs
+          python3 research/acer-contract/ix_build.py
+          python3 research/acer-contract/wide_live_learning.py build
+          rustup run 1.81.0 clippy-driver --edition=2021 -O -C strip=symbols -F unsafe_code -F clippy::float_arithmetic -F clippy::float_cmp -F clippy::cast_precision_loss work/ix-wide-live.rs -o work/ix-wide-live
+          rustup run 1.81.0 clippy-driver --edition=2021 -O -C strip=symbols -F unsafe_code -F clippy::float_arithmetic -F clippy::float_cmp -F clippy::cast_precision_loss work/ix-wide-pack.rs -o work/ix-wide-pack
+      - name: Build warm live learner and independent playback
+        run: |
+          set -euo pipefail
+          python3 research/acer-contract/cipc10_build.py
+          rustup run 1.81.0 clippy-driver --edition=2021 -O -C strip=symbols -F unsafe_code -F clippy::float_arithmetic -F clippy::float_cmp -F clippy::cast_precision_loss work/ix-warm-live.rs -o work/ix-warm-live
+          rustup run 1.81.0 clippy-driver --edition=2021 -O -C strip=symbols -F unsafe_code -F clippy::float_arithmetic -F clippy::float_cmp -F clippy::cast_precision_loss work/ix-warm-play.rs -o work/ix-warm-play
+      - uses: actions/download-artifact@v4
+        with:
+          name: cipc14-generation-8
+          path: prior-generation
+      - uses: actions/download-artifact@v4
+        with:
+          name: cipc14-play-8
+          path: prior-accept
+      - name: Require previous independent acceptance and exact frozen members
+        run: |
+          set -euo pipefail
+          (cd prior-generation && sha256sum -c SHA256SUMS)
+          (cd prior-accept && sha256sum -c WARM-PILOT-PLAY.sha256)
+          python3 - <<'PY'
+          import json
+          r=json.load(open("prior-generation/RESULT.json"))
+          a=json.load(open("prior-accept/WARM-PILOT-PLAY.json"))
+          assert a["independent_exact_packages"]==16 and all(a[k]==v for k,v in r.items())
+          PY
+      - name: Continue warm lineages through generation 16
+        run: |
+          set -euo pipefail
+          python3 research/acer-contract/cipc14_generations.py 8 16
+          cp participant-input/INPUT.json pilot-result/
+          (cd pilot-result && sha256sum * > SHA256SUMS)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: cipc14-generation-16
+          path: pilot-result/
+          retention-days: 14
+  play-16:
+    needs: generation-16
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: cipc14-generation-16
+          path: pilot-result
+      - name: Independently verify all sixteen generation 16 streams
+        run: |
+          set -euo pipefail
+          test ! -e participant-input && test ! -e previous && test ! -e models && test ! -e work
+          (cd pilot-result && sha256sum -c SHA256SUMS)
+          python3 research/acer-contract/cipc14_play.py
+          sha256sum WARM-PILOT-PLAY.json > WARM-PILOT-PLAY.sha256
+      - uses: actions/upload-artifact@v4
+        with:
+          name: cipc14-play-16
+          path: |
+            WARM-PILOT-PLAY.json
+            WARM-PILOT-PLAY.sha256
+          retention-days: 14
