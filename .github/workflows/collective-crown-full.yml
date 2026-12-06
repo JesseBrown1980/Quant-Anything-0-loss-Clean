@@ -1,0 +1,235 @@
+name: Collective machinery Crown and complete enwik9 PLAY
+on:
+  push:
+    paths:
+      - '.github/workflows/collective-crown-full.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  machinery:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Recover accepted collective tools and original Crown runtime
+        run: |
+          set -euo pipefail
+          gh run download 47587277405 -n cipc16-unified-population -D population
+          gh run download 47587277405 -n cipc16-unified-play -D accepted
+          (cd population && sha256sum -c SHA256SUMS)
+          (cd accepted && sha256sum -c UNIFIED-PLAY.sha256)
+          gh run download 47603685967 -n cipc34-winner -D research-root
+          PYTHONPATH=research/testbed-history/2026-12-06/snapshot python3 -B -c 'import freeze; freeze.machine("cold")'
+      - name: Compile native bootstrap and compare exact machinery-only candidates
+        run: |
+          set -euo pipefail
+          rustup toolchain install 1.81.0 --profile minimal --component clippy
+          rustup run 1.81.0 clippy-driver --edition=2021 -C opt-level=z -C panic=abort -C strip=symbols -F unsafe_code -F clippy::float_arithmetic -F clippy::float_cmp -F clippy::cast_precision_loss research/acer-contract/collective_crown_bootstrap.rs -o bootstrap
+          python3 research/acer-contract/collective_crown_full.py machine
+      - uses: actions/upload-artifact@v4
+        with:
+          name: collective-frozen-machine
+          path: frozen/
+          compression-level: 0
+          retention-days: 90
+  source:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Authenticate and partition complete Hutter corpus for the first collective encoding
+        run: |
+          set -euo pipefail
+          curl -fL --retry 4 https://mattmahoney.net/dc/enwik9.zip -o enwik9.zip
+          echo "99cdb5ac84392252d3f0912ccedd195bc95bd80cbef3b0cdf2eee4ad9a3b7a51  enwik9.zip" | sha256sum -c -
+          unzip -p enwik9.zip enwik9 > enwik9
+          python3 research/acer-contract/collective_crown_full.py prepare
+      - uses: actions/upload-artifact@v4
+        with:
+          name: collective-source-manifest
+          path: SOURCE.json
+          retention-days: 90
+      - uses: actions/upload-artifact@v4
+        with:
+          name: collective-source-0
+          path: groups/0/
+          compression-level: 0
+          retention-days: 7
+      - uses: actions/upload-artifact@v4
+        with:
+          name: collective-source-1
+          path: groups/1/
+          compression-level: 0
+          retention-days: 7
+      - uses: actions/upload-artifact@v4
+        with:
+          name: collective-source-2
+          path: groups/2/
+          compression-level: 0
+          retention-days: 7
+      - uses: actions/upload-artifact@v4
+        with:
+          name: collective-source-3
+          path: groups/3/
+          compression-level: 0
+          retention-days: 7
+      - uses: actions/upload-artifact@v4
+        with:
+          name: collective-source-4
+          path: groups/4/
+          compression-level: 0
+          retention-days: 7
+      - uses: actions/upload-artifact@v4
+        with:
+          name: collective-source-5
+          path: groups/5/
+          compression-level: 0
+          retention-days: 7
+      - uses: actions/upload-artifact@v4
+        with:
+          name: collective-source-6
+          path: groups/6/
+          compression-level: 0
+          retention-days: 7
+      - uses: actions/upload-artifact@v4
+        with:
+          name: collective-source-7
+          path: groups/7/
+          compression-level: 0
+          retention-days: 7
+      - uses: actions/upload-artifact@v4
+        with:
+          name: collective-source-8
+          path: groups/8/
+          compression-level: 0
+          retention-days: 7
+      - uses: actions/upload-artifact@v4
+        with:
+          name: collective-source-9
+          path: groups/9/
+          compression-level: 0
+          retention-days: 7
+  encode:
+    needs: [machinery, source]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 350
+    strategy:
+      fail-fast: false
+      matrix:
+        group: [0,1,2,3,4,5,6,7,8,9]
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: collective-frozen-machine
+          path: frozen
+      - uses: actions/download-artifact@v4
+        with:
+          name: collective-source-manifest
+      - uses: actions/download-artifact@v4
+        with:
+          name: collective-source-${{ matrix.group }}
+          path: input
+      - name: Regenerate original collective tools and encode every assigned record
+        run: |
+          set -euo pipefail
+          python3 research/acer-contract/collective_crown_full.py encode "${{ matrix.group }}"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: collective-body-${{ matrix.group }}
+          path: encoded/
+          compression-level: 0
+          retention-days: 30
+  package:
+    needs: encode
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: collective-frozen-machine
+          path: frozen
+      - uses: actions/download-artifact@v4
+        with:
+          name: collective-source-manifest
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: collective-body-*
+          path: results
+      - name: Freeze only native bootstrap and complete collective codex
+        run: python3 research/acer-contract/collective_crown_full.py pack
+      - uses: actions/upload-artifact@v4
+        with:
+          name: collective-enwik9-root
+          path: root/
+          compression-level: 0
+          retention-days: 90
+      - uses: actions/upload-artifact@v4
+        with:
+          name: collective-enwik9-freeze
+          path: receipt/
+          retention-days: 90
+  play:
+    needs: package
+    runs-on: ubuntu-24.04
+    timeout-minutes: 350
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: collective-enwik9-root
+          path: root
+      - uses: actions/download-artifact@v4
+        with:
+          name: collective-enwik9-freeze
+          path: expected
+      - name: Fresh isolated automatic PLAY from exactly two startup files
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import hashlib,json,pathlib
+          P=pathlib.Path
+          r=json.loads(P("expected/RESULT.json").read_text())
+          p=P("root")
+          assert {x.name for x in p.iterdir()}=={"bootstrap","collective.codex"}
+          assert sum(x.stat().st_size for x in p.iterdir())==r["paid_startup_bytes"]
+          for n,k in (("bootstrap","bootstrap_sha256"),("collective.codex","codex_sha256")):
+              with (p/n).open("rb") as f:assert hashlib.file_digest(f,"sha256").hexdigest()==r[k]
+          PY
+          cd root
+          chmod 700 bootstrap
+          sudo unshare --net -- setpriv --reuid="$(id -u)" --regid="$(id -g)" --init-groups env -i PATH=/usr/bin:/bin HOME="$PWD" /usr/bin/time -v -o ../play.time ./bootstrap play collective.codex enwik9 | tee ../play.log
+          cd ..
+          python3 - <<'PY'
+          import hashlib,json,pathlib
+          P=pathlib.Path
+          r=json.loads(P("expected/RESULT.json").read_text())
+          p=P("root/enwik9")
+          assert p.stat().st_size==1000000000
+          with p.open("rb") as f:assert hashlib.file_digest(f,"sha256").hexdigest()==r["source_sha256"]=="159b85351e5f76e60cbe32e04c677847a9ecba3adc79addab6f4c6c7aa3744bc"
+          log=P("play.log").read_text()
+          assert log.count("COLLECTIVE_BODY_PLAY|")==100 and "COLLECTIVE_MACHINE_PLAY|status=PASS" in log and "COLLECTIVE_FULL_PLAY|status=PASS" in log
+          p.unlink()
+          assert {x.name for x in P("root").iterdir()}=={"bootstrap","collective.codex"}
+          r.update(status="PASS",exact_source=True,exact_machine=True,network_isolated=True,training_bytes_read=0,host_dependencies=["Linux x86-64 ABI","xz","sha256sum"],official_hutter_submission=False)
+          P("verified").mkdir();P("verified/RESULT.json").write_text(json.dumps(r,sort_keys=True,indent=2)+"\n")
+          print("COLLECTIVE_FULL_ACCEPT|"+json.dumps(r,sort_keys=True),flush=True)
+          PY
+          mv play.time play.log verified/
+      - uses: actions/upload-artifact@v4
+        with:
+          name: collective-enwik9-acceptance
+          path: verified/
+          retention-days: 90
