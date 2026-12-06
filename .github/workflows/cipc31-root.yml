@@ -1,0 +1,112 @@
+name: CIPC31 minimal Crown II two-file root
+on:
+  pull_request:
+    paths:
+      - 'contest/cipc31*'
+      - '.github/workflows/cipc31-root.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  freeze:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    outputs:
+      bootstrap_sha256: ${{ steps.pack.outputs.bootstrap_sha256 }}
+      codex_sha256: ${{ steps.pack.outputs.codex_sha256 }}
+      root_bytes: ${{ steps.pack.outputs.root_bytes }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Authenticate accepted CIPC30 statistical recipe and CIPC29 body
+        run: |
+          set -euo pipefail
+          gh run download 47601799740 -n cipc30-recipe -D recipe
+          gh run download 47601799740 -n cipc30-play -D recipe-play
+          gh run download 47600590564 -n cipc29-resumed -D resumed
+          gh run download 47600590564 -n cipc29-play -D checkpoint-play
+          for d in recipe recipe-play resumed checkpoint-play; do
+            (cd "$d" && sha256sum -c SHA256SUMS)
+          done
+      - name: Freeze two-file root with exact member commitments
+        id: pack
+        run: python3 contest/cipc31_pack.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: cipc31-root
+          path: root/
+          retention-days: 90
+      - uses: actions/upload-artifact@v4
+        with:
+          name: cipc31-freeze-receipt
+          path: freeze-receipt/
+          retention-days: 90
+  isolated-play:
+    needs: freeze
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      # Deliberately no checkout and no other artifact or corpus download.
+      - uses: actions/download-artifact@v4
+        with:
+          name: cipc31-root
+          path: root
+      - name: Verify exactly two startup files and reject malformed codices
+        working-directory: root
+        run: |
+          set -euo pipefail
+          test "$(find . -maxdepth 1 -type f | wc -l)" -eq 2
+          test "$(find . -mindepth 1 -maxdepth 1 | wc -l)" -eq 2
+          echo '${{ needs.freeze.outputs.bootstrap_sha256 }}  bootstrap.py' | sha256sum -c -
+          echo '${{ needs.freeze.outputs.codex_sha256 }}  crown2.codex' | sha256sum -c -
+          test "$(($(stat -c%s bootstrap.py)+$(stat -c%s crown2.codex)))" -eq '${{ needs.freeze.outputs.root_bytes }}'
+          python3 - <<'PY'
+          from pathlib import Path
+          b=bytearray(Path("crown2.codex").read_bytes())
+          Path("truncated.codex").write_bytes(b[:-1])
+          b[-1]^=1
+          Path("corrupt.codex").write_bytes(b)
+          PY
+          for bad in truncated corrupt; do
+            if python3 -I -B bootstrap.py "$bad.codex" bad-output > /dev/null 2>&1; then
+              echo "invalid codex accepted"; exit 1
+            fi
+            test ! -e bad-output
+            rm "$bad.codex"
+          done
+          echo 'ROOT_NEGATIVE|truncation=PASS|mutation=PASS'
+      - name: Rebuild machinery, regenerate keys, decode source and regenerate checkpoint
+        working-directory: root
+        run: |
+          set -euo pipefail
+          test "$(find . -mindepth 1 -maxdepth 1 | wc -l)" -eq 2
+          # No external network, data sources, checkout or training bodies.
+          /usr/bin/time -v -o ../root-play.time python3 -I -B bootstrap.py crown2.codex output
+          python3 - <<'PY'
+          import json,pathlib
+          p=pathlib.Path("output")
+          r=json.loads((p/"RESULT.json").read_text())
+          assert r["status"]=="PASS" and r["exact_frozen_members"]==6 and r["exact_original_body_bytes"]==3145745
+          assert r["retained_checkpoint_bytes"]==r["retained_history_bytes"]==0
+          assert set(x.name for x in p.iterdir())=={"restored.bin","RESULT.json"}
+          r["negative_controls"]=2
+          r["fresh_runner_without_checkout"]=True
+          r["startup_files"]=2
+          pathlib.Path("../play-receipt").mkdir()
+          pathlib.Path("../play-receipt/RESULT.json").write_text(json.dumps(r,sort_keys=True,indent=2)+"\n")
+          (p/"restored.bin").unlink()
+          (p/"RESULT.json").unlink()
+          p.rmdir()
+          assert set(x.name for x in pathlib.Path(".").iterdir())=={"bootstrap.py","crown2.codex"}
+          PY
+          mv ../root-play.time ../play-receipt/
+      - uses: actions/upload-artifact@v4
+        with:
+          name: cipc31-play
+          path: play-receipt/
+          retention-days: 90
