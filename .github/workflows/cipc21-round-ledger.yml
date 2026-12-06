@@ -1,0 +1,101 @@
+name: CIPC21 persistent Brown round ledger and matrix jumps
+on:
+  pull_request:
+    paths:
+      - 'research/acer-contract/cipc21_*'
+      - '.github/workflows/cipc21-round-ledger.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  freeze:
+    runs-on: ubuntu-24.04
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Authenticate accepted Brown maps and independent receipt
+        run: |
+          set -euo pipefail
+          gh run download 47591672584 -n cipc20-brown-maps -D accepted-brown
+          (cd accepted-brown && sha256sum -c SHA256SUMS)
+          gh run download 47591672584 -n cipc20-brown-play -D accepted-brown-play
+          (cd accepted-brown-play && sha256sum -c BROWN-PLAY.sha256)
+      - name: Compile integer-only Rust 1.81 matrix jump adapter
+        run: |
+          set -euo pipefail
+          rustup toolchain install 1.81.0 --profile minimal --component clippy
+          rustup run 1.81.0 clippy-driver --edition=2021 -O -F unsafe_code -F clippy::float_arithmetic -F clippy::float_cmp -F clippy::cast_precision_loss research/acer-contract/cipc21_jump.rs -o jump
+      - name: Freeze accepted cycle plans and jump to 3^80
+        run: |
+          set -euo pipefail
+          ./jump freeze accepted-brown round-one | tee ROUND.log
+          cp ROUND.log jump round-one/
+          (cd round-one && sha256sum * > SHA256SUMS)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: cipc21-round-one
+          path: round-one/
+          retention-days: 14
+  play:
+    needs: freeze
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: cipc21-round-one
+          path: round-one
+      - name: Reuse frozen plans in fresh job and jump to 3^81
+        run: |
+          set -euo pipefail
+          test ! -e accepted-brown
+          (cd round-one && sha256sum -c SHA256SUMS)
+          chmod +x round-one/jump
+          round-one/jump play round-one round-two | tee ROUND.log
+          cp ROUND.log round-two/
+          (cd round-two && sha256sum * > SHA256SUMS)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: cipc21-round-two
+          path: round-two/
+          retention-days: 14
+  independent:
+    needs: play
+    runs-on: ubuntu-24.04
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: cipc21-round-one
+          path: round-one
+      - uses: actions/download-artifact@v4
+        with:
+          name: cipc21-round-two
+          path: round-two
+      - name: Verify source, both powers and inherited round chain
+        run: |
+          set -euo pipefail
+          gh run download 47591672584 -n cipc20-brown-maps -D accepted-brown
+          (cd accepted-brown && sha256sum -c SHA256SUMS)
+          gh run download 47591672584 -n cipc20-brown-play -D accepted-brown-play
+          (cd accepted-brown-play && sha256sum -c BROWN-PLAY.sha256)
+          (cd round-one && sha256sum -c SHA256SUMS)
+          (cd round-two && sha256sum -c SHA256SUMS)
+          python3 research/acer-contract/cipc21_ledger.py
+          sha256sum ROUND-LEDGER.json > ROUND-LEDGER.sha256
+      - uses: actions/upload-artifact@v4
+        with:
+          name: cipc21-round-ledger
+          path: |
+            ROUND-LEDGER.json
+            ROUND-LEDGER.sha256
+          retention-days: 14
