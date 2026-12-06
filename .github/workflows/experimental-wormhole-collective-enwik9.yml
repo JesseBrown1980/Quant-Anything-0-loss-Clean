@@ -1,0 +1,157 @@
+name: Experimental enwik9 wormhole then collective
+on:
+  push:
+    branches: [experiment/wormhole-collective-enwik9]
+    paths: ['.github/workflows/experimental-wormhole-collective-enwik9.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  encode:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: wormhole-enwik9-root
+          run-id: 47616359209
+          github-token: ${{ github.token }}
+          path: input
+      - uses: actions/download-artifact@v4
+        with:
+          name: wormhole-enwik9-receipts
+          run-id: 47616359209
+          github-token: ${{ github.token }}
+          path: expected
+      - uses: actions/download-artifact@v4
+        with:
+          name: collective-frozen-machine
+          run-id: 47610754933
+          github-token: ${{ github.token }}
+          path: frozen
+      - name: Authenticate and encode existing shadows with original collective
+        shell: bash
+        run: |
+          set -euo pipefail
+          (cd input && sha256sum -c ../expected/SHA256SUMS)
+          test "$(stat -c %s input/shadows.bin)" = 1041712477
+          mkdir -p root
+          cp input/codex.hbp input/wormhole frozen/bootstrap frozen/machine.codex root/
+          chmod 700 root/bootstrap root/wormhole
+          python3 - <<'PY'
+          import hashlib,json,pathlib
+          p=pathlib.Path('frozen')
+          m=json.loads((p/'MACHINE.json').read_text())
+          for n,k in [('bootstrap','bootstrap_sha256'),('machine.codex','codex_sha256')]:
+              assert hashlib.file_digest((p/n).open('rb'),'sha256').hexdigest()==m[k]
+          PY
+          ./root/bootstrap machine root/machine.codex tools
+          python3 - <<'PY'
+          import hashlib,json,pathlib
+          m=json.loads(pathlib.Path('frozen/MACHINE.json').read_text())
+          for n,r in m['members'].items():
+              assert hashlib.file_digest((pathlib.Path('tools')/n).open('rb'),'sha256').hexdigest()==r['sha256']
+          PY
+          cat > root/play.py <<'PY'
+          import hashlib,os,pathlib,subprocess,sys
+          P=pathlib.Path
+          root=P(sys.argv[1]).resolve()
+          work=P(sys.argv[2]).resolve()
+          work.mkdir(exist_ok=False)
+          def sha(p):
+              with p.open('rb') as f: return hashlib.file_digest(f,'sha256').hexdigest()
+          def run(*args,**kw):
+              subprocess.run(list(map(str,args)),check=True,**kw)
+          env=dict(os.environ)
+          for k in ('WARM_INITIAL_STATE','WARM_FINAL_STATE','WIDE_PREFIX'): env.pop(k,None)
+          info=dict(x.split('=',1) for x in (root/'codex.hbp').read_text().strip().split('|')[1:])
+          assert int(info['source_bytes'])==1000000000
+          assert info['source_sha256']=='159b85351e5f76e60cbe32e04c677847a9ecba3adc79addab6f4c6c7aa3744bc'
+          assert sha(root/'wormhole')==info['engine_sha256']
+          os.chmod(root/'bootstrap',0o700)
+          os.chmod(root/'wormhole',0o700)
+          tools=work/'tools'
+          run(root/'bootstrap','machine',root/'machine.codex',tools)
+          shadow=work/'shadows.bin'
+          with shadow.open('wb') as out:
+              for i,line in enumerate((root/'records.tsv').read_text().splitlines()):
+                  idx,n,h,an,ah=line.split()
+                  assert int(idx)==i
+                  arc=root/f'{i:03}.arc'
+                  assert arc.stat().st_size==int(an) and sha(arc)==ah
+                  with arc.open('rb') as src:
+                      data=subprocess.check_output([str(tools/'ix'),'real-decode',str(tools/'glyph.bin'),str(tools/'g2.bank'),'cold'],stdin=src,env=env)
+                  assert len(data)==int(n) and hashlib.sha256(data).hexdigest()==h
+                  out.write(data)
+          assert shadow.stat().st_size==1041712477 and sha(shadow)==info['shadow_sha256']
+          restored=work/'enwik9'
+          run(root/'wormhole','dual-play',shadow,restored)
+          assert restored.stat().st_size==int(info['source_bytes']) and sha(restored)==info['source_sha256']
+          print('WH_COLLECTIVE_ACCEPT|status=PASS|dual_inverse=1|source_bytes=1000000000|shadow_sha256='+sha(shadow)+'|source_sha256='+sha(restored),flush=True)
+          PY
+          python3 - <<'PY'
+          import hashlib,os,pathlib,subprocess,time
+          P=pathlib.Path
+          root=P('root');tools=P('tools').resolve()
+          env=dict(os.environ)
+          for k in ('WARM_INITIAL_STATE','WARM_FINAL_STATE','WIDE_PREFIX'): env.pop(k,None)
+          start=time.monotonic_ns()
+          total=0
+          with P('input/shadows.bin').open('rb') as f,(root/'records.tsv').open('w') as manifest:
+              i=0
+              while True:
+                  b=f.read(10000000)
+                  if not b: break
+                  arc=root/f'{i:03}.arc'
+                  with arc.open('wb') as dst:
+                      subprocess.run([str(tools/'ix'),'real-encode',str(tools/'glyph.bin'),str(tools/'g2.bank'),'cold'],input=b,stdout=dst,env=env,check=True)
+                  with arc.open('rb') as src:
+                      back=subprocess.check_output([str(tools/'ix'),'real-decode',str(tools/'glyph.bin'),str(tools/'g2.bank'),'cold'],stdin=src,env=env)
+                  assert back==b
+                  n=arc.stat().st_size; assert n>0
+                  with arc.open('rb') as a: h=hashlib.file_digest(a,'sha256').hexdigest()
+                  manifest.write(f'{i} {len(b)} {hashlib.sha256(b).hexdigest()} {n} {h}\n')
+                  total+=len(b)
+                  print(f'WH_COLLECTIVE_RECORD|index={i}|shadow_bytes={len(b)}|encoded_bytes={n}',flush=True)
+                  i+=1
+          assert total==1041712477 and i==105
+          paid=sum(p.stat().st_size for p in root.iterdir())
+          print(f'WH_COLLECTIVE_SIZE|source_bytes=1000000000|shadow_bytes={total}|paid_startup_bytes={paid}|bpc_numerator={8*paid}|bpc_denominator=1000000000|elapsed_ms={(time.monotonic_ns()-start)//1000000}',flush=True)
+          PY
+          (cd root && sha256sum *) > SHA256SUMS
+      - uses: actions/upload-artifact@v4
+        with:
+          name: wormhole-collective-enwik9-root
+          path: root/
+          compression-level: 0
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        with:
+          name: wormhole-collective-enwik9-receipts
+          path: SHA256SUMS
+          if-no-files-found: error
+  independent:
+    needs: encode
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: wormhole-collective-enwik9-root
+          path: root
+      - uses: actions/download-artifact@v4
+        with:
+          name: wormhole-collective-enwik9-receipts
+          path: expected
+      - name: Offline collective playback then original dual wormhole inverse
+        shell: bash
+        run: |
+          set -euo pipefail
+          (cd root && sha256sum -c ../expected/SHA256SUMS)
+          sudo unshare --net -- setpriv --reuid="$(id -u)" --regid="$(id -g)" --init-groups env -i PATH=/usr/bin:/bin HOME="$PWD" python3 root/play.py root restored | tee ACCEPT.hbp
+      - uses: actions/upload-artifact@v4
+        with:
+          name: wormhole-collective-enwik9-acceptance
+          path: ACCEPT.hbp
+          if-no-files-found: error
