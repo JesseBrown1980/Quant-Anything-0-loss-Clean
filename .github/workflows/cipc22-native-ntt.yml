@@ -1,0 +1,62 @@
+name: CIPC22 native typed radix-three NTT replay
+on:
+  pull_request:
+    paths:
+      - 'research/acer-contract/cipc22_*'
+      - 'research/acer-contract/CIPC21B-LONG-HORIZONS.sha256'
+      - '.github/workflows/cipc22-native-ntt.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  native:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Build integer-only Rust 1.81 NTT
+        run: |
+          set -euo pipefail
+          rustup toolchain install 1.81.0 --profile minimal --component clippy
+          rustup run 1.81.0 clippy-driver --edition=2021 -O -F unsafe_code -F clippy::float_arithmetic -F clippy::float_cmp -F clippy::cast_precision_loss research/acer-contract/cipc22_ntt.rs -o ntt
+      - name: Execute original fixtures and larger-ring controls
+        run: |
+          set -euo pipefail
+          ./ntt ntt-result | tee NTT.log
+          (cd ntt-result && sha256sum -c ../research/acer-contract/CIPC21B-LONG-HORIZONS.sha256)
+          cp NTT.log ntt-result/
+          (cd ntt-result && sha256sum * > SHA256SUMS)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: cipc22-native-states
+          path: ntt-result/
+          retention-days: 14
+  independent:
+    needs: native
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: cipc22-native-states
+          path: ntt-result
+      - name: Verify all 24 frozen fingerprints without executing native binary
+        run: |
+          set -euo pipefail
+          cd ntt-result
+          sha256sum -c SHA256SUMS
+          sha256sum -c ../research/acer-contract/CIPC21B-LONG-HORIZONS.sha256 | tee ../NTT-PLAY.txt
+          test "$(grep -c ': OK$' ../NTT-PLAY.txt)" = 24
+          test "$(find . -name '*.bin' | wc -l)" = 24
+          cd ..
+          sha256sum NTT-PLAY.txt > NTT-PLAY.sha256
+      - uses: actions/upload-artifact@v4
+        with:
+          name: cipc22-native-play
+          path: |
+            NTT-PLAY.txt
+            NTT-PLAY.sha256
+          retention-days: 14
