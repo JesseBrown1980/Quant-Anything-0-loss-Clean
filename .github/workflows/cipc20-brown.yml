@@ -1,0 +1,55 @@
+name: CIPC20 Brown triple-shadow closure
+on:
+  pull_request:
+    paths:
+      - 'research/acer-contract/cipc20_*'
+      - '.github/workflows/cipc20-brown.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  native:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Compile integer-only Rust triple-shadow adapter
+        run: |
+          set -euo pipefail
+          rustup toolchain install 1.81.0 --profile minimal --component clippy
+          rustup run 1.81.0 clippy-driver --edition=2021 -O -F unsafe_code -F clippy::float_arithmetic -F clippy::float_cmp -F clippy::cast_precision_loss research/acer-contract/cipc20_brown.rs -o brown
+      - name: Verify group closure, exact ordered witnesses, canonical maps and charged references
+        run: |
+          set -euo pipefail
+          ./brown brown-result
+          (cd brown-result && sha256sum * > SHA256SUMS)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: cipc20-brown-maps
+          path: brown-result/
+          retention-days: 14
+  independent:
+    needs: native
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: cipc20-brown-maps
+          path: brown-result
+      - name: Independently reconstruct all ordered compositions
+        run: |
+          set -euo pipefail
+          (cd brown-result && sha256sum -c SHA256SUMS)
+          python3 research/acer-contract/cipc20_verify.py
+          sha256sum BROWN-PLAY.json > BROWN-PLAY.sha256
+      - uses: actions/upload-artifact@v4
+        with:
+          name: cipc20-brown-play
+          path: |
+            BROWN-PLAY.json
+            BROWN-PLAY.sha256
+          retention-days: 14
