@@ -1,0 +1,39 @@
+name: CIPC12 independent acceptance recovery for 142 catalogs
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/cipc12-acceptance-recovery.yml'
+      - 'research/acer-contract/cipc05_play.py'
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  independent-play:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Authenticate completed original tournament artifact
+        run: |
+          set -euo pipefail
+          gh run download 47559980404 -n cipc05-participant-tournament -D participant-result
+          (cd participant-result && sha256sum -c SHA256SUMS)
+      - name: Independently verify all 284 streams with correct verifier
+        run: |
+          set -euo pipefail
+          test ! -e participant-input && test ! -e previous && test ! -e models && test ! -e work
+          python3 research/acer-contract/cipc05_play.py
+          sha256sum PARTICIPANT-PLAY.json > PARTICIPANT-PLAY.sha256
+      - uses: actions/upload-artifact@v4
+        with:
+          name: cipc12-recovered-participant-play
+          path: |
+            PARTICIPANT-PLAY.json
+            PARTICIPANT-PLAY.sha256
+          retention-days: 14
