@@ -1,0 +1,82 @@
+name: CIPC33 exact count-tree Crown factorization
+on:
+  pull_request:
+    paths:
+      - 'contest/cipc33*'
+      - '.github/workflows/cipc33-tree.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  freeze:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Retrieve accepted two-file root
+        run: |
+          set -euo pipefail
+          gh run download 47602688346 -n cipc31-root -D root
+          gh run download 47602688346 -n cipc31-play -D accepted
+      - name: Verify tree conservation and choose smaller exact count encodings
+        run: python3 contest/cipc33_tree.py --pack
+      - uses: actions/upload-artifact@v4
+        with:
+          name: cipc33-candidates
+          path: |
+            candidate/
+            winner/
+            metrics/
+          retention-days: 14
+  play:
+    needs: freeze
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: cipc33-candidates
+          path: stage
+      - name: Independent predecessor reconstruction and two-file winner playback
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import hashlib,json,pathlib,subprocess,shutil
+          P=pathlib.Path;s=P("stage")
+          m=json.loads((s/"metrics/RESULT.json").read_text())
+          p=s/"candidate";w=s/"winner"
+          def size(p):return sum(x.stat().st_size for x in p.iterdir())
+          assert size(p)==m["candidate_bytes"] and size(w)==m["selected_bytes"]
+          assert m["selected_bytes"]==min(m["baseline_bytes"],m["candidate_bytes"])
+          subprocess.run(["python3","-I","-B",str(p/"bootstrap.py"),str(p/"crown2.codex"),"unwrapped","--unwrap-only"],check=True)
+          assert hashlib.sha256(P("unwrapped/crown2.codex").read_bytes()).hexdigest()==m["base_sha256"]
+          assert hashlib.sha256(P("unwrapped/bootstrap.py").read_bytes()).hexdigest()==m["base_bootstrap_sha256"]
+          shutil.rmtree("unwrapped")
+          shutil.copytree(w,"root")
+          shutil.rmtree(s)
+          assert set(x.name for x in P("root").iterdir())=={"bootstrap.py","crown2.codex"}
+          subprocess.run(["python3","-I","-B","root/bootstrap.py","root/crown2.codex","restored"],check=True)
+          r=json.loads(P("restored/RESULT.json").read_text())
+          assert r["status"]=="PASS" and r["exact_frozen_members"]==6 and r["exact_original_body_bytes"]==3145745
+          shutil.rmtree("restored")
+          m.update(status="PASS",exact_predecessor=True,selected_full_play=True,retained_files=2,global_minimum_proved=False)
+          P("receipt").mkdir()
+          P("receipt/RESULT.json").write_text(json.dumps(m,sort_keys=True,indent=2)+"\n")
+          print("TREE_PLAY|"+json.dumps(m,sort_keys=True),flush=True)
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: cipc33-winner
+          path: root/
+          retention-days: 90
+      - uses: actions/upload-artifact@v4
+        with:
+          name: cipc33-play
+          path: receipt/
+          retention-days: 90
