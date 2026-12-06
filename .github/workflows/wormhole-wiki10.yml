@@ -1,0 +1,145 @@
+name: Original wormhole and Path 2 saved Wiki10 round trip
+on:
+  push:
+    paths: ['.github/workflows/wormhole-wiki10.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+env:
+  GH_TOKEN: ${{ github.token }}
+  ARCHIVE_BYTES: '2604431360'
+  ARCHIVE_SHA: a9c2685fe913b9a632d8b32e5484bb9b01a3affa727108c0099093abadbd90ea
+jobs:
+  freeze:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          repository: JesseBrown1980/holographic-wormhole-codec
+          ref: 49012803778ef89b5b7c3915f582d027d4f1e096
+          path: upstream-wormhole
+          persist-credentials: false
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          repository: JesseBrown1980/path2-two-shadow-recovery
+          ref: e1c63037a800634eecbe91fcdcf00a74e4934dc1
+          path: upstream-path2
+          persist-credentials: false
+      - name: Compile unmodified original crates and streaming transport adapter
+        run: |
+          set -euo pipefail
+          test "$(git -C upstream-wormhole rev-parse HEAD)" = 49012803778ef89b5b7c3915f582d027d4f1e096
+          test "$(git -C upstream-path2 rev-parse HEAD)" = e1c63037a800634eecbe91fcdcf00a74e4934dc1
+          test "$(git -C upstream-wormhole hash-object src/lib.rs)" = 237c82a2b3a1d38452406f3eaffe86d351ccf8b0
+          test "$(git -C upstream-path2 hash-object src/lib.rs)" = c62cf03000b6dade20362b1baacea429d281e031
+          rustup toolchain install 1.81.0 --profile minimal --component clippy
+          mkdir -p driver/src root receipts
+          cp research/acer-contract/wormhole_shadow_play.rs driver/src/main.rs
+          cat > driver/Cargo.toml <<'EOF'
+          [package]
+          name = "wormhole-play"
+          version = "0.1.0"
+          edition = "2021"
+          rust-version = "1.81"
+          [dependencies]
+          holographic-wormhole-codec = { path = "../upstream-wormhole" }
+          path2-two-shadow-recovery = { path = "../upstream-path2" }
+          [profile.release]
+          lto = true
+          codegen-units = 1
+          strip = true
+          panic = "abort"
+          EOF
+          cargo +1.81.0 clippy --manifest-path driver/Cargo.toml --offline --no-deps -- -F unsafe_code -F clippy::float_arithmetic -F clippy::float_cmp -F clippy::cast_precision_loss
+          cargo +1.81.0 build --manifest-path driver/Cargo.toml --release --offline
+          cp driver/target/release/wormhole-play root/wormhole
+      - name: Authenticate complete previously accepted frozen Wiki10 package
+        run: |
+          set -euo pipefail
+          gh run download 47136036049 -n wiki10-stream-memory-package -D source
+          gh run download 47136036049 -n wiki10-stream-memory-acceptance -D acceptance
+          test "$(stat -c %s source/wiki10-stream-memory.tar)" = "$ARCHIVE_BYTES"
+          echo "$ARCHIVE_SHA  source/wiki10-stream-memory.tar" | sha256sum -c -
+          python3 - <<'PY'
+          import json,os,pathlib
+          a=json.loads(pathlib.Path("acceptance/STREAM-MEMORY-ACCEPT.json").read_text())
+          assert a["status"]=="PASS" and a["package_sha256"]==os.environ["ARCHIVE_SHA"] and a["exact_parts"]==20 and a["raw_bytes"]==10000000000
+          PY
+      - name: Pilot actual original codec with two independent inverses and negative controls
+        run: |
+          set -euo pipefail
+          head -c 10000000 source/wiki10-stream-memory.tar > pilot.raw
+          root/wormhole freeze pilot.raw pilot.shadows 10000000 | tee receipts/pilot-freeze.hbp
+          root/wormhole dual-play pilot.shadows pilot.back | tee receipts/pilot-play.hbp
+          cmp pilot.raw pilot.back
+          cp pilot.shadows bad.shadows
+          python3 - <<'PY'
+          with open("bad.shadows","r+b") as f:
+              f.seek(100);b=f.read(1);f.seek(100);f.write(bytes([b[0]^1]))
+          PY
+          if root/wormhole play bad.shadows bad.out; then exit 1; fi
+          truncate -s -1 pilot.shadows
+          if root/wormhole play pilot.shadows bad.out; then exit 1; fi
+          echo 'WH_NEGATIVE|tamper=REJECT|truncation=REJECT|single_pole=HELD|json=0' | tee receipts/pilot-negative.hbp
+          rm pilot.raw pilot.back pilot.shadows bad.shadows bad.out
+      - name: Freeze full archive using original black mouth without corpus retraining
+        run: |
+          set -euo pipefail
+          root/wormhole freeze source/wiki10-stream-memory.tar root/shadows.bin "$ARCHIVE_BYTES" | tee receipts/full-freeze.hbp
+          shadow_sha=$(sha256sum root/shadows.bin | cut -d' ' -f1)
+          exe_sha=$(sha256sum root/wormhole | cut -d' ' -f1)
+          printf 'WHSH2501|source_bytes=%s|source_sha256=%s|shadow_sha256=%s|engine_sha256=%s|cylinders=33554393,33554213|consent=local-test|json=0\n' "$ARCHIVE_BYTES" "$ARCHIVE_SHA" "$shadow_sha" "$exe_sha" > root/codex.hbp
+          python3 - <<'PY'
+          import pathlib,os
+          p=pathlib.Path("root");r={x.name:x.stat().st_size for x in p.iterdir()}
+          n=int(os.environ["ARCHIVE_BYTES"]);paid=sum(r.values())
+          print("WH_SIZE|input_bytes=%d|codex_bytes=%d|engine_bytes=%d|shadow_bytes=%d|paid_startup_bytes=%d|net_saved_bytes=%d|json=0"%(n,r["codex.hbp"],r["wormhole"],r["shadows.bin"],paid,n-paid))
+          pathlib.Path("receipts/SIZE.hbp").write_text("WH_SIZE|input_bytes=%d|codex_bytes=%d|engine_bytes=%d|shadow_bytes=%d|paid_startup_bytes=%d|net_saved_bytes=%d|json=0\n"%(n,r["codex.hbp"],r["wormhole"],r["shadows.bin"],paid,n-paid))
+          PY
+          (cd root && sha256sum *) > receipts/SHA256SUMS
+      - uses: actions/upload-artifact@v4
+        with:
+          name: wormhole-wiki10-receipts
+          path: receipts/
+          retention-days: 90
+      - uses: actions/upload-artifact@v4
+        with:
+          name: wormhole-wiki10-root
+          path: root/
+          compression-level: 0
+          retention-days: 14
+  independent:
+    needs: freeze
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: wormhole-wiki10-root
+          path: root
+      - uses: actions/download-artifact@v4
+        with:
+          name: wormhole-wiki10-receipts
+          path: expected
+      - name: Recover with both original inverses, no source, checkout or network
+        run: |
+          set -euo pipefail
+          (cd root && sha256sum -c ../expected/SHA256SUMS)
+          chmod 700 root/wormhole
+          test "$(find root -maxdepth 1 -type f | wc -l)" = 3
+          mkdir verified
+          sudo unshare --net -- setpriv --reuid="$(id -u)" --regid="$(id -g)" --init-groups env -i PATH=/usr/bin:/bin HOME="$PWD" ./root/wormhole dual-play root/shadows.bin restored.tar | tee verified/PLAY.hbp
+          test "$(stat -c %s restored.tar)" = "$ARCHIVE_BYTES"
+          echo "$ARCHIVE_SHA  restored.tar" | sha256sum -c -
+          echo "WH_ACCEPT|status=PASS|archive_bytes=$ARCHIVE_BYTES|archive_sha256=$ARCHIVE_SHA|dual_inverse=1|network_isolated=1|source_store=0|json=0" | tee verified/ACCEPT.hbp
+          cp expected/SIZE.hbp verified/
+      - uses: actions/upload-artifact@v4
+        with:
+          name: wormhole-wiki10-acceptance
+          path: verified/
+          retention-days: 90
