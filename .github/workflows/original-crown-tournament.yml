@@ -1,0 +1,146 @@
+name: Original multi Crown full enwik9 tournament
+on:
+  push:
+    branches: [research/rainbonty-crown-replay-20261206]
+    paths: ['.github/workflows/original-crown-tournament.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  encode:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 350
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {crown: vc65, file: variants/vc65.rs, blob: 308f0aa08d248add9bd8211159fb60c5295c0283}
+          - {crown: vc28m, file: variants/vc28m.rs, blob: af02e1a69fdfb8af1b3dc76f8537a8d46789c931}
+          - {crown: rainbow24, file: variants/v8_r24.rs, blob: 9c5a854b174d716bf5d2e69569149b2443ad483e}
+          - {crown: stack1g, file: cm3ti_stack_1g.rs, blob: f7f50cf61bafacd1e32639b68b60693699ab03ba}
+    steps:
+      - name: Authenticate original Crown and compile unchanged model with streaming I/O
+        env:
+          SOURCE: ${{ matrix.file }}
+          BLOB: ${{ matrix.blob }}
+        run: |
+          set -euo pipefail
+          mkdir root receipts
+          curl -fL --retry 3 "https://raw.githubusercontent.com/JesseBrown1980/With-Felipe-Miguel-Olimpio-da-Cruz-as-The-omega-and-Aether.../b793c6a294d5d12776bc371932e9ee29021c3cae/pump/cm3ti/rust/$SOURCE" -o original.rs
+          test "$(git hash-object original.rs)" = "$BLOB"
+          sha256sum original.rs > receipts/SOURCE.sha256
+          python3 - <<'PY'
+          from pathlib import Path
+          s=Path('original.rs').read_text()
+          assert s.count('fn main() {')==1
+          # Remove only the old benchmark/reporting CLI, not model equations.
+          s=s.split('fn main() {',1)[0].replace('use std::time::Instant;','')
+          Path('phase.rs').write_text('#![forbid(unsafe_code)]\n'+s)
+          PY
+          cat >> phase.rs <<'RS'
+          use std::io::{Read,Write};
+          fn main(){
+              let a:Vec<String>=std::env::args().collect();
+              assert_eq!(a.len(),4);
+              let mut m=Model::new(256,10);let b=m.b;
+              if a[1]=="encode" {
+                  let mut r=std::io::BufReader::new(fs::File::open(&a[2]).unwrap());
+                  let mut e=Enc::new();let mut buf=[0u8;65536];let mut n=0u64;
+                  loop{
+                      let z=r.read(&mut buf).unwrap();if z==0{break;}
+                      for &byte in &buf[..z]{
+                          let s=byte as i32;m.begin_symbol();let mut c=1usize;
+                          for j in 0..b{
+                              let bit=(s>>(b-1-j))&1;
+                              let p=m.predict_bit(c,j);
+                              e.encode(bit,p);m.update_bit(bit);c=(c<<1)|bit as usize;
+                          }
+                          m.update_symbol(s);
+                      }
+                      n+=z as u64;
+                  }
+                  assert_eq!(n,1_000_000_000);
+                  let mut w=std::io::BufWriter::new(fs::File::create(&a[3]).unwrap());
+                  w.write_all(b"CROWN001").unwrap();w.write_all(&n.to_le_bytes()).unwrap();
+                  w.write_all(&e.flush()).unwrap();w.flush().unwrap();
+              }else{
+                  assert_eq!(a[1],"decode");
+                  let wire=fs::read(&a[2]).unwrap();
+                  assert!(wire.len()>20);assert_eq!(&wire[..8],b"CROWN001");
+                  let n=u64::from_le_bytes(wire[8..16].try_into().unwrap());assert_eq!(n,1_000_000_000);
+                  let mut d=Dec::new(&wire[16..]);
+                  let mut w=std::io::BufWriter::new(fs::File::create(&a[3]).unwrap());
+                  for _ in 0..n{
+                      m.begin_symbol();let mut c=1usize;
+                      for j in 0..b{
+                          let p=m.predict_bit(c,j);let bit=d.decode(p);m.update_bit(bit);c=(c<<1)|bit as usize;
+                      }
+                      let s=(c-(1<<b)) as i32;m.update_symbol(s);w.write_all(&[(s&255) as u8]).unwrap();
+                  }
+                  w.flush().unwrap();
+              }
+          }
+          RS
+          rustup toolchain install 1.81.0 --profile minimal --component clippy
+          rustup run 1.81.0 clippy-driver --edition=2021 -O -C strip=symbols -C panic=abort -F unsafe_code -F clippy::float_arithmetic -F clippy::float_cmp -F clippy::cast_precision_loss phase.rs -o root/player
+          sha256sum phase.rs > receipts/WRAPPER.sha256
+      - name: Encode complete canonical enwik9 with one predictor state
+        run: |
+          set -euo pipefail
+          curl -fL --retry 3 https://mattmahoney.net/dc/enwik9.zip -o enwik9.zip
+          unzip -p enwik9.zip enwik9 > enwik9
+          test "$(stat -c %s enwik9)" = 1000000000
+          printf '%s  %s\n' 159b85351e5f76e60cbe32e04c677847a9ecba3adc79addab6f4c6c7aa3744bc enwik9 | sha256sum -c -
+          rm enwik9.zip
+          /usr/bin/time -v -o receipts/ENC.time ./root/player encode enwik9 root/archive
+          rm enwik9
+          (cd root && sha256sum player archive) > receipts/ROOT.sha256
+          stat -c '%n %s' root/* > receipts/SIZES.txt
+          paid=$(($(stat -c %s root/player)+$(stat -c %s root/archive)))
+          printf 'CROWN_FREEZE|crown=%s|raw=1000000000|paid=%s|bpc_numerator=%s|bpc_denominator=1000000000|single_predictor=1|json=0\n' '${{ matrix.crown }}' "$paid" "$((paid*8))" | tee receipts/FREEZE.hbp
+      - uses: actions/upload-artifact@v4
+        with:
+          name: crown-root-${{ matrix.crown }}
+          path: root/
+          compression-level: 0
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: crown-freeze-${{ matrix.crown }}
+          path: receipts/
+  play:
+    needs: encode
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 350
+    strategy:
+      fail-fast: false
+      matrix:
+        crown: [vc65,vc28m,rainbow24,stack1g]
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: crown-root-${{ matrix.crown }}
+          path: root
+      - uses: actions/download-artifact@v4
+        with:
+          name: crown-freeze-${{ matrix.crown }}
+          path: receipts
+      - name: Independent original model playback from two charged files
+        run: |
+          set -euo pipefail
+          cd root
+          test "$(find . -maxdepth 1 -type f | wc -l)" = 2
+          sha256sum -c ../receipts/ROOT.sha256
+          chmod 700 player
+          sudo unshare --net -- setpriv --reuid="$(id -u)" --regid="$(id -g)" --init-groups env -i PATH=/usr/bin:/bin HOME="$PWD" /usr/bin/time -v -o ../receipts/PLAY.time ./player decode archive restored
+          test "$(stat -c %s restored)" = 1000000000
+          printf '%s  %s\n' 159b85351e5f76e60cbe32e04c677847a9ecba3adc79addab6f4c6c7aa3744bc restored | sha256sum -c -
+          rm restored
+          paid=$(($(stat -c %s player)+$(stat -c %s archive)))
+          printf 'CROWN_ACCEPT|status=PASS|crown=%s|raw=1000000000|paid=%s|bpc_numerator=%s|bpc_denominator=1000000000|single_predictor=1|network_isolated=1|json=0\n' '${{ matrix.crown }}' "$paid" "$((paid*8))" | tee ../receipts/ACCEPT.hbp
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: crown-accept-${{ matrix.crown }}
+          path: receipts/
