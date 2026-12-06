@@ -136,7 +136,7 @@ jobs:
           ./omega-encoder omega-audit root/glyph.bin root/g2.bank enwik9 | tee receipts/DISPATCH.hbp
           /usr/bin/time -v -o receipts/ENC.time ./omega-encoder continuous-encode root/glyph.bin root/g2.bank enwik9 root/archive > receipts/ENC.hbp 2> receipts/ENC.state
           cat receipts/ENC.hbp receipts/ENC.state
-          test "$(sha256sum root/archive | cut -d' ' -f1)" = "$(awk '$2==\"archive\"{print $1}' original-receipts/ROOT.sha256)"
+          (cd root && grep '  archive$' ../original-receipts/ROOT.sha256 | sha256sum -c -)
           cmp receipts/ENC.state original-receipts/ENC.state
           cmp receipts/ENC.hbp original-receipts/ENC.hbp
           rm enwik9
