@@ -68,7 +68,7 @@ jobs:
           gh run download 47610754933 -n collective-source-manifest -D manifest
           gh run download 47610754933 -n collective-source-0 -D source0
           gh run download 47610754933 -n collective-frozen-machine -D base-machine
-          printf '%s  %s\n' '2eb8f14a9d19bc13decd495767367aa936e100b6ca2b79487ab37f36a19f4fae  population/glyph.bin' '0e939bbf71b9c72b22a387e730b847913acc8b72323c5078170b8be28aa073e3  population/g2.bank' 'de28e0a2fb34dd868fb4f832970b42bd1e4e36650fddb51c9a52bdfbc5789e77  population/ix' 'ba482427fc6a1ced3a7fc91dae254547abb0f62e68a7c04c624dbb1f406b2ce5  base-machine/bootstrap' | sha256sum -c -
+          printf '%s\n' '2eb8f14a9d19bc13decd495767367aa936e100b6ca2b79487ab37f36a19f4fae  population/glyph.bin' '0e939bbf71b9c72b22a387e730b847913acc8b72323c5078170b8be28aa073e3  population/g2.bank' 'de28e0a2fb34dd868fb4f832970b42bd1e4e36650fddb51c9a52bdfbc5789e77  population/ix' 'ba482427fc6a1ced3a7fc91dae254547abb0f62e68a7c04c624dbb1f406b2ce5  base-machine/bootstrap' | sha256sum -c -
           chmod +x population/ix base-machine/bootstrap
           python3 - <<'PY'
           import pathlib,struct,hashlib,json
@@ -110,7 +110,7 @@ jobs:
           P('work/l012-factored.rs').write_text(s)
           s=P('work/ix-warm-live.rs').read_text()
           a='let mut scores=Vec::new();let mut payloads=Vec::new();let mut after_states=Vec::new();'
-          assert s.count(a)==1;s=s.replace(a,a+'let mut omega_cache=std::collections::HashMap::new();let mut omega_hits=0usize;')
+          assert s.count(a)==1;s=s.replace(a,a+'let mut omega_cache:std::collections::HashMap<Vec<Vec<usize>>,(Vec<Vec<u8>>,String)>=std::collections::HashMap::new();let mut omega_hits=0usize;')
           a='''let (payload,after)=if mode=="bitmap"{let (p,_,h)=wide_trial(&mut state,&frames,&mut journal)?;(p,h)}else{
               let mut copy=state.clone();let p=wide_payloads(&mut copy,&frames);(p,copy.hash())
              };after_states.push(after);'''
