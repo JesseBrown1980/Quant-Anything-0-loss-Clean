@@ -1,0 +1,36 @@
+name: CIPC68 glyph floor preparation gates
+on:
+  push:
+    branches: [research/cipc68-glyph-floors-20261207]
+    paths: ['.github/workflows/cipc68-glyph-gates.yml', 'research/omega-cipc68/**']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  gate:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Rust 1.81 unit tests and clippy
+        run: |
+          set -euo pipefail
+          rustup toolchain install 1.81.0 --profile minimal --component clippy
+          cd research/omega-cipc68
+          cargo +1.81.0 test --release --offline
+          cargo +1.81.0 clippy --release --offline --all-targets -- -D warnings
+          cargo +1.81.0 build --release --offline
+      - name: Exact binary fixture and deterministic output
+        run: |
+          set -euo pipefail
+          bin=research/omega-cipc68/target/release/omega-cipc68
+          printf 'Omega OMEGA omega aLpHa \377\000\n%.0s' {1..2048} > fixture
+          "$bin" encode fixture first
+          "$bin" encode fixture second
+          cmp first second
+          "$bin" decode first restored
+          cmp fixture restored
+          sha256sum fixture restored
+          printf 'GATE|scope=synthetic_interface_only|status=PASS|source_corpus_not_used=1|full_bpc=NOT_MEASURED\n'
