@@ -6,6 +6,7 @@ on:
   workflow_dispatch:
 permissions:
   contents: read
+  actions: read
 jobs:
   gate:
     runs-on: ubuntu-24.04
@@ -50,3 +51,34 @@ jobs:
           cmp repeat.wire encode-omega.wire
           printf 'CIPC70_GATE|source_bytes=%s|baseline_wire=%s|omega_wire=%s|scope=synthetic_only|full_bpc=NOT_MEASURED\n' "$N" "$(stat -c%s encode.wire)" "$(stat -c%s encode-omega.wire)"
           sha256sum fixture encode.back encode-omega.back
+      - name: Authenticate other seat's accepted collective prior
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh run download 47895493149 -n wolfram-collective-root -D collective
+          gh run download 47895493149 -n wolfram-collective-accept -D accepted
+          (cd collective; sha256sum -c ../accepted/ROOT.sha256)
+          grep -Fx 'WOLFRAM_COLLECTIVE_ACCEPT|status=PASS|native_contributors=30|legacy_float_hold=1|heldout=1|teacher_free=1|network_isolated=1|json=0' accepted/ACCEPT.hbp
+          test "$(stat -c%s collective/prior)" -eq 2097161
+          sha256sum collective/prior
+      - name: Four-arm cross-seat transfer interface test
+        run: |
+          set -euo pipefail
+          rustup run 1.81.0 rustc --edition=2021 --test -O research/omega-cipc70/trade_bridge.rs -o bridge-test
+          ./bridge-test
+          N=$(stat -c%s fixture)
+          for mode in encode-trade encode-combined; do
+            CROWN_HISTORY="$PWD/$mode.hist" CROWN_HISTORY_RING=16777216 ./omega70 "$mode" fixture "$mode.wire" collective/prior "$N"
+            CROWN_HISTORY="$PWD/$mode.decode.hist" CROWN_HISTORY_RING=16777216 ./omega70 decode "$mode.wire" "$mode.back" collective/prior "$N"
+            cmp fixture "$mode.back"
+            test ! -e "$mode.hist"
+            test ! -e "$mode.decode.hist"
+          done
+          CROWN_HISTORY="$PWD/combined-repeat.hist" CROWN_HISTORY_RING=16777216 ./omega70 encode-combined fixture combined-repeat.wire collective/prior "$N"
+          cmp combined-repeat.wire encode-combined.wire
+          if ./omega70 decode encode-trade.wire missing.back cold "$N"; then exit 1; fi
+          xz -6 -c collective/prior > bank.xz
+          xz -6 -c omega70 > player.xz
+          printf 'CIPC72_BRIDGE|source_bytes=%s|cold_wire=%s|omega_wire=%s|trade_wire=%s|combined_wire=%s|packed_bank=%s|packed_player=%s|scope=interface_only|full_bpc=NOT_MEASURED\n' "$N" "$(stat -c%s encode.wire)" "$(stat -c%s encode-omega.wire)" "$(stat -c%s encode-trade.wire)" "$(stat -c%s encode-combined.wire)" "$(stat -c%s bank.xz)" "$(stat -c%s player.xz)"
+          sha256sum fixture encode-trade.back encode-combined.back
