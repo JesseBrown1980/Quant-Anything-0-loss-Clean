@@ -1,0 +1,136 @@
+name: Asolaria all-repository public algorithm source capture
+on:
+  push:
+    branches: [research/rainbonty-crown-replay-20261206]
+    paths: ['.github/workflows/asolaria-all-repository-algorithm-capture.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  roster:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 2c49b2e28c76ed0eb850f549beae05cc4e9db4d3
+          persist-credentials: false
+      - name: Complete paginated public-owner inventory
+        run: |
+          set -euo pipefail
+          python3 research/acer-contract/asolaria_source_capture.py roster
+          sha256sum inventory/roster.json > inventory/ROSTER.sha256
+      - uses: actions/upload-artifact@v4
+        with:
+          name: asolaria-public-roster
+          path: inventory/
+  capture:
+    needs: roster
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      max-parallel: 5
+      matrix:
+        shard: [0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19]
+    env:
+      GH_TOKEN: ${{ github.token }}
+      SHARD: ${{ matrix.shard }}
+      GIT_TERMINAL_PROMPT: '0'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 2c49b2e28c76ed0eb850f549beae05cc4e9db4d3
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: asolaria-public-roster
+          path: inventory
+      - name: Read immutable source blobs and record coverage
+        run: |
+          set -euo pipefail
+          sha256sum -c inventory/ROSTER.sha256
+          python3 research/acer-contract/asolaria_source_capture.py "$SHARD" | tee SUMMARY.hbp
+          mv SUMMARY.hbp capture/
+          (cd capture && sha256sum coverage.jsonl curriculum.bin SUMMARY.hbp > ROOT.sha256)
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: asolaria-source-shard-${{ matrix.shard }}
+          path: capture/
+          compression-level: 6
+  hub:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 2c49b2e28c76ed0eb850f549beae05cc4e9db4d3
+          persist-credentials: false
+      - name: Public Hugging Face model dataset and Space source capture
+        run: |
+          set -euo pipefail
+          python3 research/acer-contract/asolaria_source_capture.py hf | tee SUMMARY.hbp
+          mv SUMMARY.hbp capture/
+          (cd capture && sha256sum coverage.jsonl curriculum.bin SUMMARY.hbp > ROOT.sha256)
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: asolaria-hub-source
+          path: capture/
+          compression-level: 6
+  coverage:
+    needs: [roster,capture,hub]
+    if: ${{ always() && needs.roster.result == 'success' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: asolaria-public-roster
+          path: inventory
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: asolaria-source-shard-*
+          path: shards
+      - uses: actions/download-artifact@v4
+        with:
+          name: asolaria-hub-source
+          path: hub
+      - name: Account for all source shards without concealing held files
+        run: |
+          set -euo pipefail
+          mkdir receipts
+          sha256sum -c inventory/ROSTER.sha256
+          python3 - <<'PY'
+          import pathlib,json,collections,subprocess,hashlib
+          P=pathlib.Path
+          rows=json.loads(P('inventory/roster.json').read_text())
+          dirs=[P('shards')/f'asolaria-source-shard-{i}' for i in range(20)]+[P('hub')]
+          counts=collections.Counter();repos=set();missing=[]
+          with P('receipts/ALL-COVERAGE.jsonl').open('w') as out:
+              for d in dirs:
+                  if not (d/'ROOT.sha256').exists():
+                      missing.append(str(d));continue
+                  subprocess.run(['sha256sum','-c','ROOT.sha256'],cwd=d,check=True)
+                  for line in (d/'coverage.jsonl').read_text().splitlines():
+                      a=json.loads(line);counts[a['status']]+=1
+                      if a['status'] in ('TREE','REPO_HOLD') and a.get('scope'):
+                          repos.add((a['repo'],a['ref'],a['scope']))
+                      out.write(line+'\n')
+          expected={(a['repo'],a['ref'],a['scope']) for a in rows}
+          unseen=sorted(expected-repos)
+          result=dict(expected_git_revisions=len(expected),accounted_git_revisions=len(expected&repos),missing_shards=missing,unseen_revisions=unseen,status_counts=dict(counts),coverage_complete=not missing and not unseen and not any(k.startswith('HOLD') or k.endswith('HOLD') for k in counts))
+          P('receipts/COVERAGE.json').write_text(json.dumps(result,indent=2))
+          print('ASOLARIA_COVERAGE|registered='+str(len(expected))+'|accounted='+str(len(expected&repos))+'|captured='+str(counts['CAPTURED'])+'|missing_shards='+str(len(missing))+'|unseen='+str(len(unseen))+'|complete='+str(int(result['coverage_complete']))+'|json=0')
+          assert not missing and not unseen, 'incomplete capture: retain receipts, do not claim full coverage'
+          PY
+          cp inventory/roster.json receipts/
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: asolaria-full-coverage-receipts
+          path: receipts/
