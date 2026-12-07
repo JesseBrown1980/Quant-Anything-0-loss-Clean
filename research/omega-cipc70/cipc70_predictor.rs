@@ -1,6 +1,7 @@
 // Source-pinned experimental wrapper. No original Crown or Q-PRISM function
 // is modified. The match-address repair is an explicitly separate arm.
 #![forbid(unsafe_code)]
+mod trade_bridge;
 #[allow(dead_code,unused_variables)]
 mod original {
     include!(env!("CROWN_SOURCE"));
@@ -342,51 +343,51 @@ mod original {
         }
     }
     const CHUNK:usize=1<<20;
-    pub fn encode_stream<R:Read,W:Write>(mut source:R,mut sink:W,n:usize,prior:Option<&[u16]>,omega_enabled:bool) {
-        let mut omega=OmegaPredictor::new(omega_enabled);let mode=11;let mut m=Model::new(256,10);let mut h=Hierarchy::new(0,false);
+    pub fn encode_stream<R:Read,W:Write>(mut source:R,mut sink:W,n:usize,prior:Option<&[u16]>,omega_enabled:bool,trade_bank:Option<&[u16]>) {
+        let mut omega=OmegaPredictor::new(omega_enabled);let mut bridge=super::trade_bridge::Bridge::new(trade_bank);let mode=11;let mut m=Model::new(256,10);let mut h=Hierarchy::new(0,false);
         let mut bounded=BoundedMatch::new(20);let mut cal=Calibrated::new(mode);
         let mut collective=Collective::new(prior);let mut enc=Enc::new();let b=m.b;let mut matches=0u64;
         let mut buf=vec![0;CHUNK];let mut count=0usize;let mut emitted=0u64;
         while count<n{
             let size=(n-count).min(CHUNK);source.read_exact(&mut buf[..size]).expect("source length");
             for &byte in &buf[..size]{
-                bounded.begin(&mut m);h.begin(m.hist.recent());cal.begin(m.hist.recent());omega.begin(m.hist.recent());
+                bounded.begin(&mut m);h.begin(m.hist.recent());cal.begin(m.hist.recent());omega.begin(m.hist.recent());bridge.begin();
                 matches+=u64::from(m.pred_glyph>=0);let mut c=1usize;
                 for j in 0..b{
                     let bit=(i32::from(byte)>>(b-1-j))&1;
                     let p=h.predict(m.predict_bit(c,j),c);
                     let p=cal.predict(&m.tb,p,c,j as usize,m.match_ptr>=0);
-                    let p=collective.predict(m.hist.recent(),c,j as usize,m.match_ptr>=0,p);let p=omega.predict(p,c,j as usize,m.match_ptr>=0);
-                    enc.encode(bit,p);m.update_bit(bit);h.observe(bit);cal.observe(bit);collective.observe(bit);omega.observe(bit);c=(c<<1)|bit as usize;
+                    let p=collective.predict(m.hist.recent(),c,j as usize,m.match_ptr>=0,p);let p=omega.predict(p,c,j as usize,m.match_ptr>=0);let p=bridge.predict(p,c,j as usize,m.match_ptr>=0);
+                    enc.encode(bit,p);m.update_bit(bit);h.observe(bit);cal.observe(bit);collective.observe(bit);omega.observe(bit);bridge.observe(bit);c=(c<<1)|bit as usize;
                 }
-                bounded.finish(&mut m,i32::from(byte));
+                bounded.finish(&mut m,i32::from(byte));bridge.byte(byte);
             }
             sink.write_all(&enc.out).expect("write range bytes");emitted+=enc.out.len() as u64;enc.out.clear();count+=size;
             if count==n||count%(100*CHUNK)==0{println!("STREAM_CHECKPOINT|phase=encode|bytes={count}|emitted={emitted}|matches={matches}");}
         }
         assert_eq!(source.read(&mut buf[..1]).expect("source EOF"),0);
         let tail=enc.flush();sink.write_all(&tail).expect("range finish");sink.flush().expect("flush archive");
-        m.hist.finish();report(mode,&h,matches,"encode");bounded.meter(mode,"encode");cal.meter(mode,"encode");collective.meter("encode");omega.meter("encode");
+        m.hist.finish();report(mode,&h,matches,"encode");bounded.meter(mode,"encode");cal.meter(mode,"encode");collective.meter("encode");omega.meter("encode");bridge.meter("encode");
     }
-    pub fn decode_stream<R:Read,W:Write>(source:R,mut sink:W,n:usize,prior:Option<&[u16]>,omega_enabled:bool){
-        let mut omega=OmegaPredictor::new(omega_enabled);let mode=11;let mut m=Model::new(256,10);let mut h=Hierarchy::new(0,false);
+    pub fn decode_stream<R:Read,W:Write>(source:R,mut sink:W,n:usize,prior:Option<&[u16]>,omega_enabled:bool,trade_bank:Option<&[u16]>){
+        let mut omega=OmegaPredictor::new(omega_enabled);let mut bridge=super::trade_bridge::Bridge::new(trade_bank);let mode=11;let mut m=Model::new(256,10);let mut h=Hierarchy::new(0,false);
         let mut bounded=BoundedMatch::new(20);let mut cal=Calibrated::new(mode);let mut collective=Collective::new(prior);
         let mut dec=StreamDec::new(source);let b=m.b;let mut matches=0u64;let mut buf=Vec::with_capacity(CHUNK);let mut count=0;
         while count<n{
             let size=(n-count).min(CHUNK);
             for _ in 0..size{
-                bounded.begin(&mut m);h.begin(m.hist.recent());cal.begin(m.hist.recent());omega.begin(m.hist.recent());matches+=u64::from(m.pred_glyph>=0);let mut c=1usize;
+                bounded.begin(&mut m);h.begin(m.hist.recent());cal.begin(m.hist.recent());omega.begin(m.hist.recent());bridge.begin();matches+=u64::from(m.pred_glyph>=0);let mut c=1usize;
                 for j in 0..b{
                     let p=h.predict(m.predict_bit(c,j),c);let p=cal.predict(&m.tb,p,c,j as usize,m.match_ptr>=0);
-                    let p=collective.predict(m.hist.recent(),c,j as usize,m.match_ptr>=0,p);let p=omega.predict(p,c,j as usize,m.match_ptr>=0);
-                    let bit=dec.decode(p);m.update_bit(bit);h.observe(bit);cal.observe(bit);collective.observe(bit);omega.observe(bit);c=(c<<1)|bit as usize;
+                    let p=collective.predict(m.hist.recent(),c,j as usize,m.match_ptr>=0,p);let p=omega.predict(p,c,j as usize,m.match_ptr>=0);let p=bridge.predict(p,c,j as usize,m.match_ptr>=0);
+                    let bit=dec.decode(p);m.update_bit(bit);h.observe(bit);cal.observe(bit);collective.observe(bit);omega.observe(bit);bridge.observe(bit);c=(c<<1)|bit as usize;
                 }
-                let byte=(c-(1<<b)) as u8;buf.push(byte);bounded.finish(&mut m,i32::from(byte));
+                let byte=(c-(1<<b)) as u8;buf.push(byte);bounded.finish(&mut m,i32::from(byte));bridge.byte(byte);
             }
             sink.write_all(&buf).expect("write decoded bytes");buf.clear();count+=size;
             if count==n||count%(100*CHUNK)==0{println!("STREAM_CHECKPOINT|phase=decode|bytes={count}|matches={matches}");}
         }
-        sink.flush().expect("flush decoded body");m.hist.finish();report(mode,&h,matches,"decode");bounded.meter(mode,"decode");cal.meter(mode,"decode");collective.meter("decode");omega.meter("decode");
+        sink.flush().expect("flush decoded body");m.hist.finish();report(mode,&h,matches,"decode");bounded.meter(mode,"decode");cal.meter(mode,"decode");collective.meter("decode");omega.meter("decode");bridge.meter("decode");
     }
     // Serialize semantic byte-boundary state, not physical cache or transient bit scratch.
     // Dense arrays are restored against their exact initialized baseline using sparse page masks.
@@ -547,17 +548,22 @@ fn main(){
     use std::io::{Read,Write,BufReader,BufWriter};
     assert_eq!(a.len(),6);let n:usize=a[5].parse().expect("explicit source length");
     assert!(n>0&&n<=20_000_000_000usize);
-    let prior=if a[4]=="cold"{None}else{let raw=std::fs::read(&a[4]).unwrap();assert_eq!(raw.len(),33554432);
-        let v:Vec<u16>=raw.chunks_exact(2).map(|b|u16::from_le_bytes([b[0],b[1]])).collect();
-        assert!(v.iter().all(|&x|(1..=4095).contains(&x)));Some(v)};
+    let raw=if a[4]=="cold"{None}else{Some(std::fs::read(&a[4]).unwrap())};
+    let (prior,trade_bank)=match raw.as_deref(){
+        None=>(None,None),
+        Some(b) if b.starts_with(b"TRIDST01")=>(None,Some(trade_bridge::load(b).expect("validated trade bank"))),
+        Some(b)=>{assert_eq!(b.len(),33554432);let v:Vec<u16>=b.chunks_exact(2).map(|p|u16::from_le_bytes([p[0],p[1]])).collect();assert!(v.iter().all(|&x|(1..=4095).contains(&x)));(Some(v),None)}
+    };
     let mut src=BufReader::with_capacity(1<<20,std::fs::File::open(&a[2]).unwrap());
     let mut dst=BufWriter::with_capacity(1<<20,std::fs::File::create(&a[3]).unwrap());
-    if a[1]=="encode"||a[1]=="encode-omega"{
-        let active=a[1]=="encode-omega";
-        dst.write_all(&(n as u64).to_le_bytes()).unwrap();dst.write_all(&[if active{70}else{11}]).unwrap();
-        original::encode_stream(src,dst,n,prior.as_deref(),active);
+    if matches!(a[1].as_str(),"encode"|"encode-omega"|"encode-trade"|"encode-combined"){
+        let mode=match a[1].as_str(){"encode"=>11,"encode-omega"=>70,"encode-trade"=>72,_=>73};
+        assert_eq!(trade_bank.is_some(),mode==72||mode==73);
+        dst.write_all(&(n as u64).to_le_bytes()).unwrap();dst.write_all(&[mode]).unwrap();
+        original::encode_stream(src,dst,n,prior.as_deref(),mode==70||mode==73,trade_bank.as_deref());
     }else{assert_eq!(a[1],"decode");let mut header=[0;9];src.read_exact(&mut header).unwrap();
-        assert_eq!(u64::from_le_bytes(header[..8].try_into().unwrap()),n as u64);assert!(header[8]==11||header[8]==70);
-        original::decode_stream(src,dst,n,prior.as_deref(),header[8]==70);
+        assert_eq!(u64::from_le_bytes(header[..8].try_into().unwrap()),n as u64);assert!(matches!(header[8],11|70|72|73));
+        assert_eq!(trade_bank.is_some(),header[8]==72||header[8]==73);
+        original::decode_stream(src,dst,n,prior.as_deref(),header[8]==70||header[8]==73,trade_bank.as_deref());
     }
 }
