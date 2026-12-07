@@ -113,11 +113,16 @@ jobs:
       - name: Matched full enwik9 absolute and relative phase coding
         run: |
           set -euo pipefail
-          curl -fL --retry 5 https://mattmahoney.net/dc/enwik9.zip -o enwik9.zip
-          unzip -p enwik9.zip enwik9 > enwik9
+          # Reuse previously authenticated full corpus; no remote mirror dependence.
+          for group in $(seq 0 9); do
+            gh run download 47610754933 -n "collective-source-$group" -D "source-$group"
+          done
+          for group in $(seq 0 9); do
+            cat "source-$group"/*.raw
+          done > enwik9
           test "$(stat -c %s enwik9)" = 1000000000
           printf '%s  %s\n' 159b85351e5f76e60cbe32e04c677847a9ecba3adc79addab6f4c6c7aa3744bc enwik9 | sha256sum -c -
-          rm enwik9.zip
+          rm -rf source-[0-9]
           for mode in absolute relative; do
             mkdir "result-$mode"
             cp root/decoder "result-$mode/"
