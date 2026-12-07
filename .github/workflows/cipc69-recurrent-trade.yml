@@ -1,0 +1,145 @@
+name: CIPC69 recurrent Crown trading 531441
+on:
+  push:
+    branches: [research/cipc69-recurrent-trade-20261207]
+    paths: ['.github/workflows/cipc69-recurrent-trade.yml', 'research/acer-contract/cipc69_recurrent_trade.rs']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  freeze:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 350
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          run-id: 47895493149
+          github-token: ${{ github.token }}
+          name: wolfram-curriculum
+          path: curriculum
+      - uses: actions/download-artifact@v4
+        with:
+          run-id: 47895493149
+          github-token: ${{ github.token }}
+          pattern: wolfram-seat-*
+          path: seats
+      - uses: actions/download-artifact@v4
+        with:
+          run-id: 47895493149
+          github-token: ${{ github.token }}
+          name: wolfram-collective-root
+          path: parent
+      - uses: actions/download-artifact@v4
+        with:
+          run-id: 47895493149
+          github-token: ${{ github.token }}
+          name: wolfram-collective-accept
+          path: accepted
+      - name: Authenticate accepted integer roster and curriculum
+        run: |
+          set -euo pipefail
+          (cd curriculum; sha256sum -c ROOT.sha256)
+          (cd parent; sha256sum -c ../accepted/ROOT.sha256)
+          grep -Fx 'WOLFRAM_COLLECTIVE_ACCEPT|status=PASS|native_contributors=30|legacy_float_hold=1|heldout=1|teacher_free=1|network_isolated=1|json=0' accepted/ACCEPT.hbp
+          python3 - <<'PY'
+          import hashlib,json,pathlib
+          P=pathlib.Path
+          rows=json.loads(P('curriculum/ROSTER.json').read_text())
+          assert len(rows)==31
+          for r in rows:
+              d=P('seats')/('wolfram-seat-'+r['name'])
+              assert (d/'ORIGINAL.sha256').read_text().strip()==r['sha']
+              if r['name']=='cm3t':
+                  assert not (d/'prior').exists()
+                  assert 'status=HOLD' in (d/'TEACH.hbp').read_text()
+                  continue
+              assert 'status=PASS' in (d/'TEACH.hbp').read_text()
+              for line in (d/'ROOT.sha256').read_text().splitlines():
+                  h,p=line.split(None,1)
+                  assert hashlib.sha256((d/p).read_bytes()).hexdigest()==h
+          assert sum(1 for p in P('seats').glob('*/prior'))==30
+          PY
+      - name: Rust 1.81 recurrent integer training gates
+        run: |
+          set -euo pipefail
+          rustup toolchain install 1.81.0 --profile minimal --component clippy
+          f=research/acer-contract/cipc69_recurrent_trade.rs
+          rustup run 1.81.0 rustc --edition=2021 --test -O "$f" -o trade-test
+          ./trade-test
+          rustup run 1.81.0 clippy-driver --edition=2021 -O -D warnings -F unsafe_code -F clippy::float_arithmetic -F clippy::float_cmp -F clippy::cast_precision_loss "$f" -o trader
+      - name: 531441 recurrent trades, 30 evolving banks, matched no-exchange control
+        run: |
+          set -euo pipefail
+          mkdir receipts
+          /usr/bin/time -v -o receipts/TRAIN.time ./trader curriculum/train.bin parent/prior seats checkpoints | tee receipts/TRADE.hbp
+          cp curriculum/ATTRIBUTION.txt receipts/
+          cp curriculum/ROOT.sha256 receipts/CURRICULUM.sha256
+          sha256sum trader parent/player > receipts/IMPLEMENTATION.sha256
+      - name: Score every frozen checkpoint using the identical original player
+        run: |
+          set -euo pipefail
+          mkdir roots
+          cp parent/player roots/player
+          chmod 700 roots/player
+          raw=$(stat -c %s curriculum/test.bin)
+          sha256sum curriculum/test.bin | sed 's|  curriculum/test.bin|  restored|' > receipts/EXPECTED.sha256
+          for prior in checkpoints/*.prior; do
+            arm=$(basename "$prior" .prior)
+            mkdir "roots/$arm"
+            cp "$prior" "roots/$arm/prior"
+            roots/player encode "roots/$arm/prior" curriculum/test.bin "roots/$arm/archive" > "receipts/$arm.enc"
+            paid=$(($(stat -c %s roots/player)+$(stat -c %s "roots/$arm/prior")+$(stat -c %s "roots/$arm/archive")))
+            printf 'CIPC69_FREEZE|arm=%s|raw=%s|paid_bytes=%s|bpc_numerator=%s|bpc_denominator=%s|json=0\n' "$arm" "$raw" "$paid" "$((8*paid))" "$raw" | tee -a receipts/FREEZE.hbp
+          done
+          (cd roots; find . -type f -print0 | sort -z | xargs -0 sha256sum) > receipts/ROOT.sha256
+          test "$(wc -l < receipts/FREEZE.hbp)" = 29
+      - uses: actions/upload-artifact@v4
+        with:
+          name: recurrent-trade-paid-roots
+          path: roots/
+          compression-level: 0
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: recurrent-trade-freeze-receipts
+          path: receipts/
+  play:
+    needs: freeze
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: recurrent-trade-paid-roots
+          path: roots
+      - uses: actions/download-artifact@v4
+        with:
+          name: recurrent-trade-freeze-receipts
+          path: receipts
+      - name: Independent isolated PLAY of all 29 paid roots
+        run: |
+          set -euo pipefail
+          (cd roots; sha256sum -c ../receipts/ROOT.sha256)
+          chmod 700 roots/player
+          for d in roots/*/; do
+            arm=$(basename "$d")
+            (
+              cd "$d"
+              sudo unshare --net -- setpriv --reuid="$(id -u)" --regid="$(id -g)" --init-groups env -i PATH=/usr/bin:/bin HOME="$PWD" ../player decode prior archive restored > "../../receipts/$arm.play"
+              sha256sum -c ../../receipts/EXPECTED.sha256
+              cmp "../../receipts/$arm.enc" "../../receipts/$arm.play"
+              rm restored
+            )
+            printf 'CIPC69_PLAY|arm=%s|status=PASS|network_isolated=1\n' "$arm" | tee -a receipts/PLAY.hbp
+          done
+          test "$(wc -l < receipts/PLAY.hbp)" = 29
+          echo 'CIPC69_ACCEPT|status=PASS|trades=531441|contributors=30|legacy_hold=1|matched_control=1|test_not_used_for_training=1|compression_gain_not_implied=1' | tee receipts/ACCEPT.hbp
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: recurrent-trade-acceptance
+          path: receipts/

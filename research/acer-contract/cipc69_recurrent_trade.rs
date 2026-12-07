@@ -1,0 +1,100 @@
+#![forbid(unsafe_code)]
+use std::{fs, io::{self, Write}, path::{Path, PathBuf}};
+const CELLS: usize = 1 << 20;
+const BLOCK: usize = 4096;
+const CHECKPOINTS: [usize; 14] = [0,1,3,9,27,81,243,729,2187,6561,19683,59049,177147,531441];
+struct State { history: u32, phase: u8 }
+impl State {
+    fn new() -> Self { Self { history: 0, phase: 0 } }
+    fn index(&self, node: usize) -> usize {
+        let mut h = ((u64::from(self.history) << 8) | node as u64) * 3 + u64::from(self.phase);
+        h = h.wrapping_mul(0x9e3779b97f4a7c15);
+        h ^= h >> 29; h = h.wrapping_mul(0xbf58476d1ce4e5b9);
+        ((h ^ (h >> 32)) as usize) & (CELLS - 1)
+    }
+    fn bit(&mut self, b: u16) { self.phase = (self.phase + if b == 1 {1} else {2}) % 3; }
+    fn byte(&mut self, b: u8) { self.history = (self.history << 8) | u32::from(b); }
+}
+fn learn(p: u16, bit: u16) -> u16 {
+    let p = i32::from(p);
+    let err = i32::from(bit) * 65536 - p;
+    let d = err / 32;
+    (p + if d == 0 {err.signum()} else {d}).clamp(1,65534) as u16
+}
+fn exchange(a: u16, b: u16) -> u16 {
+    ((7 * u32::from(a) + u32::from(b) + 4) / 8) as u16
+}
+fn load(path: &Path) -> Vec<u16> {
+    let b = fs::read(path).expect("prior");
+    assert_eq!(b.len(), 9+2*CELLS);
+    assert_eq!(&b[..9], b"TRIDST01\x01");
+    let v: Vec<u16> = b[9..].chunks_exact(2).map(|p| u16::from_le_bytes([p[0],p[1]])).collect();
+    assert!(v.iter().all(|&p| p > 0 && p < 65535)); v
+}
+fn freeze(path: &Path, bank: &[u16]) -> io::Result<()> {
+    let mut w = io::BufWriter::new(fs::File::create(path)?);
+    w.write_all(b"TRIDST01\x01")?;
+    for p in bank { w.write_all(&p.to_le_bytes())?; }
+    w.flush()
+}
+fn main() -> io::Result<()> {
+    let a: Vec<String> = std::env::args().collect();
+    assert_eq!(a.len(),5,"train.bin initial.prior seats/ checkpoints/");
+    let raw = fs::read(&a[1])?; assert!(!raw.is_empty());
+    let mut omega = load(Path::new(&a[2])); let mut control = omega.clone();
+    let mut paths: Vec<PathBuf> = fs::read_dir(&a[3])?.map(|x| x.map(|e| e.path().join("prior"))).collect::<Result<_,_>>()?;
+    paths.retain(|p| p.is_file()); paths.sort(); assert_eq!(paths.len(),30);
+    let mut seats: Vec<Vec<u16>> = paths.iter().map(|p| load(p)).collect();
+    let out = Path::new(&a[4]); fs::create_dir_all(out)?;
+    let mut state = State::new(); let mut offset = 0usize;
+    let mut checkpoint = 0usize;
+    let max = *CHECKPOINTS.last().unwrap();
+    for trade in 0..=max {
+        if trade == CHECKPOINTS[checkpoint] {
+            freeze(&out.join(format!("omega-{trade}.prior")), &omega)?;
+            freeze(&out.join(format!("noexchange-{trade}.prior")), &control)?;
+            println!("TRADE_CHECKPOINT|trades={trade}|training_bytes={}|full_sweeps={}|training_only_seats=30|bank_bytes={}|json=0", trade*BLOCK, trade*BLOCK/raw.len(),9+2*CELLS);
+            checkpoint+=1;
+            if trade==max {break;}
+        }
+        let seat = &mut seats[trade % paths.len()];
+        for _ in 0..BLOCK {
+            let byte=raw[offset]; offset+=1; if offset==raw.len(){offset=0;}
+            let mut node=1usize;
+            for j in (0..8).rev() {
+                let bit=u16::from((byte>>j)&1); let i=state.index(node);
+                let a=omega[i]; let b=seat[i];
+                omega[i]=learn(exchange(a,b),bit);
+                seat[i]=learn(exchange(b,a),bit);
+                control[i]=learn(control[i],bit);
+                state.bit(bit); node=2*node+usize::from(bit);
+            }
+            state.byte(byte);
+        }
+    }
+    freeze(&out.join("cold.prior"),&vec![32768;CELLS])?;
+    assert_eq!(checkpoint,CHECKPOINTS.len()); Ok(())
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test] fn bounded() {
+        for p in [1,2,32768,65533,65534] {
+            for q in [1,32768,65534] {
+                for b in [0,1] { assert!((1..=65534).contains(&learn(exchange(p,q),b))); }
+            }
+            assert_eq!(exchange(p,p),p);
+        }
+    }
+    #[test] fn shared_state() {
+        let mut a=State::new(); let mut b=State::new();
+        for byte in 0..=255u8 {
+            let mut node=1usize;
+            for j in (0..8).rev() {
+                assert_eq!(a.index(node),b.index(node));
+                let bit=u16::from((byte>>j)&1); a.bit(bit); b.bit(bit); node=2*node+usize::from(bit);
+            }
+            a.byte(byte); b.byte(byte);
+        }
+    }
+}
