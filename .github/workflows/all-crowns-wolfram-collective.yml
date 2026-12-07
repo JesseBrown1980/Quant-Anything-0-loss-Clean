@@ -35,11 +35,11 @@ jobs:
               h,p=line.split(None,1)
               if p.endswith('.rs'):
                   rows.append(dict(name=P(p).stem,path=p,sha=h))
-          assert len(rows)==30 and len({r['name'] for r in rows})==30
+          assert len(rows)==31 and len({r['name'] for r in rows})==31
           P('curriculum/ROSTER.json').write_text(json.dumps(rows,indent=2))
           with open(os.environ['GITHUB_OUTPUT'],'a') as f:
               f.write('seats='+json.dumps({'include':rows},separators=(',',':'))+'\n')
-          print('CROWN_ROSTER|sources=30|authenticated_manifest=1|json=0')
+          print('CROWN_ROSTER|sources=31|authenticated_manifest=1|json=0')
           PY
       - name: Generate complete Wolfram-rule curriculum and import licensed public numerical data
         run: |
@@ -168,9 +168,9 @@ jobs:
               values=array.array('H');values.frombytes(b[9:])
               for i,p in enumerate(values):total[i]+=p
               ok.append(name)
-          print('WOLFRAM_FANIN|registered=30|contributors='+str(len(ok))+'|held='+','.join(hold)+'|json=0')
+          print('WOLFRAM_FANIN|registered=31|contributors='+str(len(ok))+'|held='+','.join(hold)+'|json=0')
           P('receipts/CONTRIBUTORS.json').write_text(json.dumps(dict(contributors=ok,held=hold),indent=2))
-          assert set(hold)=={'cm3t'} and len(ok)==29, 'incomplete integer roster: do not claim collective acceptance'
+          assert set(hold)=={'cm3t'} and len(ok)==30, 'incomplete integer roster: do not claim collective acceptance'
           p=array.array('H',((x+len(ok)//2)//len(ok) for x in total))
           P('root/prior').write_bytes(b'TRIDST01\x01'+p.tobytes())
           P('cold.prior').write_bytes(b'TRIDST01\x01'+array.array('H',[32768]*n).tobytes())
@@ -236,7 +236,7 @@ jobs:
           sudo unshare --net -- setpriv --reuid="$(id -u)" --regid="$(id -g)" --init-groups env -i PATH=/usr/bin:/bin HOME="$PWD" ./player decode prior archive restored | tee ../receipts/PLAY.hbp
           cmp ../receipts/ENC.hbp ../receipts/PLAY.hbp
           sha256sum -c ../receipts/EXPECTED.sha256
-          echo 'WOLFRAM_COLLECTIVE_ACCEPT|status=PASS|native_contributors=29|legacy_float_hold=1|heldout=1|teacher_free=1|network_isolated=1|json=0' | tee ../receipts/ACCEPT.hbp
+          echo 'WOLFRAM_COLLECTIVE_ACCEPT|status=PASS|native_contributors=30|legacy_float_hold=1|heldout=1|teacher_free=1|network_isolated=1|json=0' | tee ../receipts/ACCEPT.hbp
       - uses: actions/upload-artifact@v4
         if: always()
         with:
