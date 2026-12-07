@@ -34,3 +34,19 @@ jobs:
           cmp fixture restored
           sha256sum fixture restored
           printf 'GATE|scope=synthetic_interface_only|status=PASS|source_corpus_not_used=1|full_bpc=NOT_MEASURED\n'
+      - name: Recursive four-floor round trip and cost ledger
+        run: |
+          set -euo pipefail
+          bin=research/omega-cipc68/target/release/omega-cipc68
+          "$bin" encode-nested fixture nested 2>nested.hbp
+          "$bin" encode-nested fixture nested2 2>nested2.hbp
+          cmp nested nested2
+          cmp nested.hbp nested2.hbp
+          "$bin" decode-nested nested nested.back
+          cmp fixture nested.back
+          cat nested.hbp
+          printf 'COMPARE|raw=%s|single=%s|nested=%s|scope=synthetic_only\n' "$(stat -c%s fixture)" "$(stat -c%s first)" "$(stat -c%s nested)"
+          sha256sum fixture nested.back
+          cp nested corrupted
+          printf X | dd of=corrupted bs=1 seek=17 count=1 conv=notrunc status=none
+          if "$bin" decode-nested corrupted reject; then exit 1; fi
