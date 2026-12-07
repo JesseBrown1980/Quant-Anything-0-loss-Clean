@@ -1,0 +1,69 @@
+name: Triadic student hereditary prior verification
+on:
+  push:
+    branches: [research/rainbonty-crown-replay-20261206]
+    paths: ['.github/workflows/triadic-prior-inheritance.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 6efd129fbf0cc50768ff64510c4936a37ca23d50
+          persist-credentials: false
+      - name: Native integer-only exact room inheritance control
+        run: |
+          set -euo pipefail
+          mkdir receipts
+          cp research/acer-contract/triadic_prior_inheritance.rs inheritance.rs
+          rustup toolchain install 1.81.0 --profile minimal --component clippy
+          rustup run 1.81.0 clippy-driver --edition=2021 --test -O -F unsafe_code -F clippy::float_arithmetic -F clippy::float_cmp -F clippy::cast_precision_loss inheritance.rs -o check-inheritance
+          sudo unshare --net -- setpriv --reuid="$(id -u)" --regid="$(id -g)" --init-groups env -i PATH=/usr/bin:/bin HOME="$PWD" ./check-inheritance --nocapture | tee receipts/FIXTURE.hbp
+          sha256sum inheritance.rs check-inheritance > receipts/SOURCE.sha256
+      - name: Build native prior pack and expand tool
+        run: |
+          set -euo pipefail
+          cat > main.rs <<'RS'
+          #![forbid(unsafe_code)]
+          mod inheritance;
+          fn main(){
+           let a=std::env::args().collect::<Vec<_>>();assert_eq!(a.len(),4);
+           let raw=std::fs::read(&a[2]).unwrap();
+           let out=match a[1].as_str(){"pack"=>inheritance::pack(&raw).unwrap(),"expand"=>inheritance::expand(&raw).unwrap(),_=>panic!("mode")};
+           std::fs::write(&a[3],&out).unwrap();
+           println!("PRIOR_WIRE|mode={}|input={}|output={}|json=0",a[1],raw.len(),out.len());
+          }
+          RS
+          rustup run 1.81.0 clippy-driver --edition=2021 -O -C strip=symbols -F unsafe_code -F clippy::float_arithmetic -F clippy::float_cmp -F clippy::cast_precision_loss main.rs -o prior-tool
+          sha256sum prior-tool >> receipts/SOURCE.sha256
+      - name: Real trained bank check when frozen artifacts exist
+        run: |
+          set -euo pipefail
+          # A still-running teacher is not evidence. Never substitute a fixture.
+          gh api repos/"$GH_REPO"/actions/runs/47861795463/artifacts --paginate --jq '.artifacts[]|select(.expired==false)|.name' > receipts/AVAILABLE.txt
+          if ! grep -Fxq distill-absolute-root receipts/AVAILABLE.txt || ! grep -Fxq distill-triadic-root receipts/AVAILABLE.txt || ! grep -Fxq distill-freeze receipts/AVAILABLE.txt; then
+            echo 'PRIOR_REAL|status=HOLD|reason=trained_artifacts_not_available|json=0' | tee receipts/REAL.hbp
+            exit 0
+          fi
+          gh run download 47861795463 -n distill-freeze -D parent-receipts
+          for mode in absolute triadic; do
+            gh run download 47861795463 -n "distill-$mode-root" -D "$mode"
+            (cd "$mode" && sha256sum -c "../parent-receipts/ROOT-$mode.sha256")
+            ./prior-tool pack "$mode/prior" "$mode/packed"
+            sudo unshare --net -- setpriv --reuid="$(id -u)" --regid="$(id -g)" --init-groups env -i PATH=/usr/bin:/bin HOME="$PWD" ./prior-tool expand "$mode/packed" "$mode/expanded"
+            cmp "$mode/prior" "$mode/expanded"
+            printf 'PRIOR_REAL|status=PASS|mode=%s|raw=%s|packed=%s|tool=%s|exact=1|json=0\n' "$mode" "$(stat -c %s "$mode/prior")" "$(stat -c %s "$mode/packed")" "$(stat -c %s prior-tool)" | tee -a receipts/REAL.hbp
+          done
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: triadic-prior-inheritance-receipt
+          path: receipts/
