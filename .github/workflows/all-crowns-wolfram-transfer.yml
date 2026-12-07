@@ -1,0 +1,178 @@
+name: All Crown Wolfram to enwik9 transfer
+on:
+  push:
+    branches: [research/rainbonty-crown-replay-20261206]
+    paths: ['.github/workflows/all-crowns-wolfram-transfer.yml']
+  workflow_dispatch:
+    inputs:
+      parent_run:
+        description: Accepted all-Crown Wolfram run
+        required: true
+        default: '47895493149'
+permissions:
+  contents: read
+  actions: read
+env:
+  GH_TOKEN: ${{ github.token }}
+  GH_REPO: ${{ github.repository }}
+  PARENT: ${{ inputs.parent_run || '47895493149' }}
+jobs:
+  readiness:
+    runs-on: ubuntu-24.04
+    outputs:
+      ready: ${{ steps.gate.outputs.ready }}
+    steps:
+      - name: Require independently accepted parent
+        id: gate
+        run: |
+          set -euo pipefail
+          [[ "$PARENT" =~ ^[0-9]+$ ]]
+          status=$(gh api repos/"$GH_REPO"/actions/runs/"$PARENT" --jq '.conclusion // .status')
+          if [ "$status" != success ]; then
+            echo "TRANSFER_READY|status=HOLD|parent=$PARENT|parent_status=$status|json=0"
+            echo ready=false >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          gh run download "$PARENT" -n wolfram-collective-accept -D accepted
+          grep -Fx 'WOLFRAM_COLLECTIVE_ACCEPT|status=PASS|native_contributors=30|legacy_float_hold=1|heldout=1|teacher_free=1|network_isolated=1|json=0' accepted/ACCEPT.hbp
+          echo ready=true >> "$GITHUB_OUTPUT"
+  encode:
+    needs: readiness
+    if: needs.readiness.outputs.ready == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 350
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 6efd129fbf0cc50768ff64510c4936a37ca23d50
+          persist-credentials: false
+      - name: Download and verify the accepted Wolfram prior
+        run: |
+          set -euo pipefail
+          mkdir receipts work
+          gh run download "$PARENT" -n wolfram-collective-root -D parent
+          gh run download "$PARENT" -n wolfram-collective-accept -D accepted
+          (cd parent && sha256sum -c ../accepted/ROOT.sha256)
+          cp accepted/ATTRIBUTION.txt receipts/
+          cp accepted/CONTRIBUTORS.json receipts/
+          python3 - <<'PY'
+          import json,pathlib
+          a=json.loads(pathlib.Path('receipts/CONTRIBUTORS.json').read_text())
+          assert len(set(a['contributors']))==30 and a['held']==['cm3t']
+          PY
+          sha256sum parent/prior > receipts/PARENT-PRIOR.sha256
+      - name: Reuse accepted student and original range coder with exact hereditary bank loader
+        run: |
+          set -euo pipefail
+          curl -fL --retry 3 'https://raw.githubusercontent.com/JesseBrown1980/With-Felipe-Miguel-Olimpio-da-Cruz-as-The-omega-and-Aether.../b793c6a294d5d12776bc371932e9ee29021c3cae/pump/cm3ti/rust/variants/vc65.rs' -o vc65.rs
+          printf '%s  vc65.rs\n' 30eaf5210f2d9e353d88cca07afe9af039ad5b19ae8871acd1cc6bef798408f3 | sha256sum -c -
+          curl -fL --retry 3 'https://raw.githubusercontent.com/JesseBrown1980/Quant-Anything-0-loss-Clean/a1b8aeba184ad339824d60ec5f13ad9aec3c9277/research/acer-contract/wolfram_crown_student.rs' -o student-main.rs
+          test "$(git hash-object student-main.rs)" = 816aadbab2979e9ae2cf94aa0e7dd3f03bc8e796
+          cp research/acer-contract/triadic_prior_inheritance.rs work/inheritance.rs
+          test "$(git hash-object work/inheritance.rs)" = 860a14d50caee1ace43debd52c6c378a61f37cc7
+          python3 - <<'PY'
+          import pathlib
+          P=pathlib.Path
+          s=P('vc65.rs').read_text()
+          a=s.index('struct Enc {');b=s.index('fn compress(',a)
+          coder=s[a:b]
+          src=P('student-main.rs').read_text()
+          src=src.replace('mod student;', 'mod student; mod inheritance;')
+          src=src.replace('assert_eq!(a.len(),5);','''if a.len()==4&&a[1]=="pack"{
+             let raw=std::fs::read(&a[2]).unwrap();let packed=inheritance::pack(&raw).unwrap();
+             assert_eq!(inheritance::expand(&packed).unwrap(),raw);
+             let out=if packed.len()<raw.len(){packed}else{raw};
+             std::fs::write(&a[3],out).unwrap();return;
+            }
+            assert_eq!(a.len(),5);''')
+          src=src.replace('assert!(n<=100_000_000);','assert_eq!(n,1_000_000_000);')
+          src=src.replace('let mut e=Enc::new();','assert_eq!(data.len(),1_000_000_000); let mut e=Enc::new();')
+          P('work/main.rs').write_text('#![forbid(unsafe_code)]\n'+coder+'\n'+src)
+          s=P('research/acer-contract/triadic_distilled_student.rs').read_text()
+          old='let b=std::fs::read(path).unwrap();'
+          assert s.count(old)==1
+          s=s.replace(old,'let b=crate::inheritance::expand(&std::fs::read(path).unwrap()).unwrap();')
+          P('work/student.rs').write_text(s)
+          PY
+          rustup toolchain install 1.81.0 --profile minimal --component clippy
+          rustup run 1.81.0 clippy-driver --edition=2021 -O -C strip=symbols -F unsafe_code -F clippy::float_arithmetic -F clippy::float_cmp -F clippy::cast_precision_loss work/main.rs -o player
+          sha256sum work/*.rs player > receipts/SOURCE.sha256
+          python3 - <<'PY'
+          import pathlib
+          pathlib.Path('cold.raw').write_bytes(b'TRIDST01\x01'+b'\x00\x80'*(1<<20))
+          PY
+          mkdir root-wolfram root-cold
+          for mode in wolfram cold; do
+            cp player "root-$mode/player"
+            if [ "$mode" = wolfram ]; then prior=parent/prior; else prior=cold.raw; fi
+            ./player pack "$prior" "root-$mode/prior"
+            printf 'TRANSFER_PRIOR|mode=%s|original=%s|retained=%s|exact=1|json=0\n' "$mode" "$(stat -c %s "$prior")" "$(stat -c %s "root-$mode/prior")" | tee -a receipts/PRIORS.hbp
+          done
+      - name: Full enwik9 matched transfer versus cold
+        run: |
+          set -euo pipefail
+          for group in $(seq 0 9); do
+            gh run download 47610754933 -n "collective-source-$group" -D "source-$group"
+          done
+          for group in $(seq 0 9); do cat "source-$group"/*.raw; done > enwik9
+          test "$(stat -c %s enwik9)" = 1000000000
+          printf '%s  enwik9\n' 159b85351e5f76e60cbe32e04c677847a9ecba3adc79addab6f4c6c7aa3744bc | sha256sum -c -
+          rm -rf source-[0-9]
+          for mode in wolfram cold; do
+            /usr/bin/time -v -o "receipts/ENC-$mode.time" ./player encode "root-$mode/prior" enwik9 "root-$mode/archive" | tee "receipts/ENC-$mode.hbp"
+            (cd "root-$mode" && sha256sum player prior archive) > "receipts/ROOT-$mode.sha256"
+            paid=$(($(stat -c %s "root-$mode/player")+$(stat -c %s "root-$mode/prior")+$(stat -c %s "root-$mode/archive")))
+            printf 'TRANSFER_FREEZE|mode=%s|raw=1000000000|paid=%s|bpc_numerator=%s|bpc_denominator=1000000000|wolfram_only_pretraining=1|json=0\n' "$mode" "$paid" "$((8*paid))" | tee "receipts/FREEZE-$mode.hbp"
+          done
+      - uses: actions/upload-artifact@v4
+        with:
+          name: wolfram-transfer-wolfram-root
+          path: root-wolfram/
+          compression-level: 0
+      - uses: actions/upload-artifact@v4
+        with:
+          name: wolfram-transfer-cold-root
+          path: root-cold/
+          compression-level: 0
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: wolfram-transfer-receipts
+          path: receipts/
+  play:
+    needs: encode
+    runs-on: ubuntu-24.04
+    timeout-minutes: 350
+    strategy:
+      fail-fast: false
+      matrix:
+        mode: [wolfram,cold]
+    env:
+      MODE: ${{ matrix.mode }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: wolfram-transfer-${{ matrix.mode }}-root
+          path: root
+      - uses: actions/download-artifact@v4
+        with:
+          name: wolfram-transfer-receipts
+          path: receipts
+      - name: Independent teacher-free playback
+        run: |
+          set -euo pipefail
+          cd root
+          test "$(find . -maxdepth 1 -type f | wc -l)" = 3
+          sha256sum -c "../receipts/ROOT-$MODE.sha256"
+          chmod 700 player
+          sudo unshare --net -- setpriv --reuid="$(id -u)" --regid="$(id -g)" --init-groups env -i PATH=/usr/bin:/bin HOME="$PWD" ./player decode prior archive restored | tee "../receipts/PLAY-$MODE.hbp"
+          cmp "../receipts/ENC-$MODE.hbp" "../receipts/PLAY-$MODE.hbp"
+          test "$(stat -c %s restored)" = 1000000000
+          printf '%s  restored\n' 159b85351e5f76e60cbe32e04c677847a9ecba3adc79addab6f4c6c7aa3744bc | sha256sum -c -
+          cat "../receipts/FREEZE-$MODE.hbp"
+          printf 'TRANSFER_ACCEPT|status=PASS|mode=%s|raw=1000000000|teacher_free=1|network_isolated=1|state_witness_match=1|json=0\n' "$MODE" | tee "../receipts/ACCEPT-$MODE.hbp"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: wolfram-transfer-accept-${{ matrix.mode }}
+          path: receipts/
