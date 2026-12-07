@@ -1,0 +1,141 @@
+name: CIPC71 wave instrumentation and frozen recurrence
+on:
+  push:
+    branches: [research/cipc71-wave-function-20261207]
+    paths: ['.github/workflows/cipc71-recurrent-trade.yml', 'research/acer-contract/cipc71_recurrent_trade.rs']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  freeze:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 350
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          run-id: 47895493149
+          github-token: ${{ github.token }}
+          name: wolfram-curriculum
+          path: curriculum
+      - uses: actions/download-artifact@v4
+        with:
+          run-id: 47895493149
+          github-token: ${{ github.token }}
+          pattern: wolfram-seat-*
+          path: seats
+      - uses: actions/download-artifact@v4
+        with:
+          run-id: 47895493149
+          github-token: ${{ github.token }}
+          name: wolfram-collective-root
+          path: parent
+      - uses: actions/download-artifact@v4
+        with:
+          run-id: 47895493149
+          github-token: ${{ github.token }}
+          name: wolfram-collective-accept
+          path: accepted
+      - name: Authenticate accepted integer roster and curriculum
+        run: |
+          set -euo pipefail
+          (cd curriculum; sha256sum -c ROOT.sha256)
+          (cd parent; sha256sum -c ../accepted/ROOT.sha256)
+          grep -Fx 'WOLFRAM_COLLECTIVE_ACCEPT|status=PASS|native_contributors=30|legacy_float_hold=1|heldout=1|teacher_free=1|network_isolated=1|json=0' accepted/ACCEPT.hbp
+          python3 - <<'PY'
+          import hashlib,json,pathlib
+          P=pathlib.Path
+          rows=json.loads(P('curriculum/ROSTER.json').read_text())
+          assert len(rows)==31
+          for r in rows:
+              d=P('seats')/('wolfram-seat-'+r['name'])
+              assert (d/'ORIGINAL.sha256').read_text().strip()==r['sha']
+              if r['name']=='cm3t':
+                  assert not (d/'prior').exists()
+                  assert 'status=HOLD' in (d/'TEACH.hbp').read_text()
+                  continue
+              assert 'status=PASS' in (d/'TEACH.hbp').read_text()
+              for line in (d/'ROOT.sha256').read_text().splitlines():
+                  h,p=line.split(None,1)
+                  assert hashlib.sha256((d/p).read_bytes()).hexdigest()==h
+          assert sum(1 for p in P('seats').glob('*/prior'))==30
+          PY
+      - name: Rust 1.81 recurrent integer training gates
+        run: |
+          set -euo pipefail
+          rustup toolchain install 1.81.0 --profile minimal --component clippy
+          f=research/acer-contract/cipc71_recurrent_trade.rs
+          rustup run 1.81.0 rustc --edition=2021 --test -O "$f" -o trade-test
+          ./trade-test
+          rustup run 1.81.0 clippy-driver --edition=2021 -O -D warnings -F unsafe_code -F clippy::float_arithmetic -F clippy::float_cmp -F clippy::cast_precision_loss "$f" -o trader
+      - name: 531441 instrumented trades with matched no-exchange control
+        run: |
+          set -euo pipefail
+          mkdir receipts
+          /usr/bin/time -v -o receipts/TRAIN.time ./trader curriculum/train.bin parent/prior seats checkpoints | tee receipts/TRADE.hbp
+          cp curriculum/ATTRIBUTION.txt receipts/
+          cp curriculum/ROOT.sha256 receipts/CURRICULUM.sha256
+          sha256sum trader parent/player > receipts/IMPLEMENTATION.sha256
+      - name: Extract candidate integer recurrence with disjoint chronological fit validation and test
+        run: |
+          set -euo pipefail
+          f=research/acer-contract/cipc71_wave_law.rs
+          rustup run 1.81.0 rustc --edition=2021 --test -O "$f" -o law-test
+          ./law-test
+          rustup run 1.81.0 clippy-driver --edition=2021 -O -D warnings -F unsafe_code -F clippy::float_arithmetic -F clippy::float_cmp -F clippy::cast_precision_loss "$f" -o law-player
+          mkdir roots
+          ./law-player fit checkpoints/wave.bin roots | tee receipts/WAVE_LAW.hbp
+          cp law-player roots/player
+          for f in roots/*.expected; do sha256sum "$f"; done | sed 's|roots/||' > receipts/EXPECTED.sha256
+          mv roots/*.expected receipts/
+          (cd roots; sha256sum *.law player) > receipts/ROOT.sha256
+          sha256sum checkpoints/wave.bin checkpoints/probes.bin > receipts/TRACE.sha256
+      - uses: actions/upload-artifact@v4
+        with:
+          name: wave-paid-roots
+          path: roots/
+          compression-level: 0
+      - uses: actions/upload-artifact@v4
+        with:
+          name: wave-training-traces
+          path: checkpoints/
+          compression-level: 0
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: wave-receipts
+          path: receipts/
+  play:
+    needs: freeze
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: wave-paid-roots
+          path: roots
+      - uses: actions/download-artifact@v4
+        with:
+          name: wave-receipts
+          path: receipts
+      - name: Independent isolated replay of frozen law plus residuals
+        run: |
+          set -euo pipefail
+          cd roots
+          sha256sum -c ../receipts/ROOT.sha256
+          chmod 700 player
+          for f in *.law; do
+            name=${f%.law}
+            sudo unshare --net -- setpriv --reuid="$(id -u)" --regid="$(id -g)" --init-groups env -i PATH=/usr/bin:/bin HOME="$PWD" ./player play "$f" "$name.expected"
+            cmp "$name.expected" "../receipts/$name.expected"
+          done
+          sha256sum -c ../receipts/EXPECTED.sha256
+          echo 'CIPC71_ACCEPT|status=PASS|trades=531441|channels=6|isolated_residual_replay=1|autonomous_function_discovery_not_implied=1' | tee ../receipts/ACCEPT.hbp
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: wave-acceptance
+          path: receipts/
