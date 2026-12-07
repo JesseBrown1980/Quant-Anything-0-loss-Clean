@@ -1,0 +1,137 @@
+name: CIPC67 Omega full enwik9 pre-entropy comparison
+on:
+  push:
+    branches: [research/cipc67-omega-enwik9-20261207]
+    paths: ['.github/workflows/cipc67-omega-enwik9.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  freeze:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 350
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Build and test integer-only Omega adapter
+        run: |
+          set -euo pipefail
+          rustup toolchain install 1.81.0 --profile minimal --component clippy
+          printf '[package]\nname = "omega-cipc67"\nversion = "0.1.0"\nedition = "2021"\n[dependencies]\n' > research/omega-cipc67/Cargo.toml
+          cargo +1.81.0 test --release --offline --manifest-path research/omega-cipc67/Cargo.toml
+          cargo +1.81.0 clippy --release --offline --all-targets --manifest-path research/omega-cipc67/Cargo.toml -- -D warnings
+          cargo +1.81.0 build --release --offline --manifest-path research/omega-cipc67/Cargo.toml
+          cp research/omega-cipc67/target/release/omega-cipc67 omega
+      - name: Recover exact original full-corpus Crown engine
+        run: |
+          set -euo pipefail
+          gh run download 47604677831 --repo JesseBrown1980/0-loss-testbed -n clean-root-cold-1000000000 -D previous
+          echo '0697ade045303b487480e464619c0cd224e5938ebdeafa3b39ae4bc112c411f5  previous/crown.codex' | sha256sum -c -
+          python3 - <<'PY'
+          import json,struct,hashlib,pathlib
+          with open('previous/crown.codex','rb') as f:
+              assert f.read(8)==b'CLTEST01'
+              n=struct.unpack('<I',f.read(4))[0]; h=f.read(32); m=f.read(n)
+              assert hashlib.sha256(m).digest()==h
+              j=json.loads(m); assert j['arm']=='cold'
+              e=j['members'][0]; assert e['name']=='engine.xz'
+              b=f.read(e['bytes']); assert hashlib.sha256(b).hexdigest()==e['sha256']
+              pathlib.Path('engine.xz').write_bytes(b)
+          PY
+          echo '13d02fada7ab8fa018a6d6f04a70296975e064f8b275c4c775c0a682d15d11e2  engine.xz' | sha256sum -c -
+          xz -dc engine.xz > engine
+          echo '2778b7b7c6a9adc82c89c734acf34a6f0fb0e547bb54f89e1f7aac179cc89589  engine' | sha256sum -c -
+          chmod +x engine
+          rm -rf previous
+      - name: FREEZE on full enwik9, no prefix test
+        run: |
+          set -euo pipefail
+          curl -L --fail --retry 3 --max-time 1800 https://mattmahoney.net/dc/enwik9.zip -o enwik9.zip
+          echo '99cdb5ac84392252d3f0912ccedd195bc95bd80cbef3b0cdf2eee4ad9a3b7a51  enwik9.zip' | sha256sum -c -
+          unzip -p enwik9.zip enwik9 > enwik9
+          rm enwik9.zip
+          test "$(stat -c%s enwik9)" -eq 1000000000
+          echo '159b85351e5f76e60cbe32e04c677847a9ecba3adc79addab6f4c6c7aa3744bc  enwik9' | sha256sum -c -
+          /usr/bin/time -v -o orbit-encode.time ./omega encode enwik9 transformed
+          ./omega decode transformed oracle.back
+          cmp enwik9 oracle.back
+          rm enwik9 oracle.back
+          N=$(stat -c%s transformed)
+          H=$(sha256sum transformed | cut -d' ' -f1)
+          printf 'TRANSFORM|bytes=%s|sha256=%s\n' "$N" "$H"
+          CROWN_HISTORY="$PWD/history.tmp" CROWN_HISTORY_RING=16777216 /usr/bin/time -v -o crown-encode.time ./engine encode transformed body.wire cold "$N"
+          test ! -e history.tmp
+          rm transformed
+          mkdir root receipts
+          mv engine.xz body.wire root/
+          xz -6 -c omega > root/omega.xz
+          printf '%s\n%s\n' "$N" "$H" > root/meta
+          cat > root/play.sh <<'SH'
+          #!/bin/bash
+          set -euo pipefail
+          mapfile -t fields < meta
+          test "${#fields[@]}" -eq 2
+          n=${fields[0]}
+          h=${fields[1]}
+          w=$(mktemp -d)
+          trap 'rm -rf "$w"' EXIT
+          xz -dc engine.xz > "$w/engine"
+          xz -dc omega.xz > "$w/omega"
+          chmod +x "$w/engine" "$w/omega"
+          echo "2778b7b7c6a9adc82c89c734acf34a6f0fb0e547bb54f89e1f7aac179cc89589  $w/engine" | sha256sum -c -
+          CROWN_HISTORY="$w/history.tmp" CROWN_HISTORY_RING=16777216 "$w/engine" decode "$PWD/body.wire" "$w/transformed" cold "$n"
+          test "$(stat -c%s "$w/transformed")" -eq "$n"
+          echo "$h  $w/transformed" | sha256sum -c -
+          "$w/omega" decode "$w/transformed" "$1"
+          test "$(stat -c%s "$1")" -eq 1000000000
+          echo "159b85351e5f76e60cbe32e04c677847a9ecba3adc79addab6f4c6c7aa3744bc  $1" | sha256sum -c -
+          test ! -e "$w/history.tmp"
+          SH
+          (cd root; sha256sum * > SHA256SUMS)
+          PAID=$(find root -maxdepth 1 -type f -printf '%s\n' | awk '{n+=$1} END{printf "%.0f",n}')
+          # Integer BPC numerator and denominator, no rounded claim.
+          printf 'FREEZE|paid_bytes=%s|bpc_numerator=%s|bpc_denominator=1000000000|baseline_bytes=170647184|scope=FULL_ENWIK9\n' "$PAID" "$((8*PAID))" | tee receipts/freeze.hbp
+          mv orbit-encode.time crown-encode.time receipts/
+      - uses: actions/upload-artifact@v4
+        with:
+          name: omega-full-root
+          path: root/
+          compression-level: 0
+          retention-days: 14
+      - uses: actions/upload-artifact@v4
+        with:
+          name: omega-freeze-receipt
+          path: receipts/
+          retention-days: 90
+  play:
+    needs: freeze
+    runs-on: ubuntu-24.04
+    timeout-minutes: 350
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: omega-full-root
+          path: root
+      - name: Independent network-isolated PLAY from paid root only
+        working-directory: root
+        run: |
+          set -euo pipefail
+          test "$(find . -maxdepth 1 -type f | wc -l)" -eq 6
+          sha256sum -c SHA256SUMS
+          PAID=$(find . -maxdepth 1 -type f -printf '%s\n' | awk '{n+=$1} END{printf "%.0f",n}')
+          sudo unshare --net -- setpriv --reuid="$(id -u)" --regid="$(id -g)" --init-groups env -i PATH=/usr/bin:/bin HOME="$PWD" /usr/bin/time -v -o ../play.time bash play.sh restored.bin
+          test "$(stat -c%s restored.bin)" -eq 1000000000
+          echo '159b85351e5f76e60cbe32e04c677847a9ecba3adc79addab6f4c6c7aa3744bc  restored.bin' | sha256sum -c -
+          rm restored.bin
+          mkdir ../verified
+          printf 'PASS|source_bytes=1000000000|paid_bytes=%s|bpc_numerator=%s|bpc_denominator=1000000000|baseline_bytes=170647184|delta_bytes=%s|sha256=159b85351e5f76e60cbe32e04c677847a9ecba3adc79addab6f4c6c7aa3744bc\n' "$PAID" "$((8*PAID))" "$((PAID-170647184))" | tee ../verified/RESULT.hbp
+          mv ../play.time ../verified/
+      - uses: actions/upload-artifact@v4
+        with:
+          name: omega-full-verified
+          path: verified/
+          retention-days: 90
