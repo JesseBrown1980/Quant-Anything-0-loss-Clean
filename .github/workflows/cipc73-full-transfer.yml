@@ -55,7 +55,7 @@ jobs:
               gh run download 47944433612 -n wave-training-traces -D traces
               gh run download 47944433612 -n wave-acceptance -D wave-accept
               grep -Fx 'CIPC71_ACCEPT|status=PASS|trades=531441|channels=6|isolated_residual_replay=1|autonomous_function_discovery_not_implied=1' wave-accept/ACCEPT.hbp
-              (cd traces; sha256sum -c ../wave-accept/TRACE.sha256)
+              sed 's| checkpoints/| traces/|' wave-accept/TRACE.sha256 | sha256sum -c -
               cmp parent/prior traces/omega-0.prior
               cmp parent/prior traces/noexchange-0.prior
               if [[ "$ARM" == traded ]]; then cp traces/omega-531441.prior prior; else cp traces/noexchange-531441.prior prior; fi
