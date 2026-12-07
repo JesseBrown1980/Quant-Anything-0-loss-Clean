@@ -1,0 +1,244 @@
+name: All historical Crowns Wolfram mathematical collective
+on:
+  push:
+    branches: [research/rainbonty-crown-replay-20261206]
+    paths: ['.github/workflows/all-crowns-wolfram-collective.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+env:
+  UPSTREAM: https://raw.githubusercontent.com/JesseBrown1980/With-Felipe-Miguel-Olimpio-da-Cruz-as-The-omega-and-Aether.../b793c6a294d5d12776bc371932e9ee29021c3cae/pump/cm3ti
+jobs:
+  curriculum:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    outputs:
+      seats: ${{ steps.roster.outputs.seats }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: a1b8aeba184ad339824d60ec5f13ad9aec3c9277
+          persist-credentials: false
+      - name: Authenticate full original Crown roster
+        id: roster
+        run: |
+          set -euo pipefail
+          mkdir curriculum
+          curl -fL --retry 3 "$UPSTREAM/UPSTREAM.sha256" -o curriculum/UPSTREAM.sha256
+          test "$(git hash-object curriculum/UPSTREAM.sha256)" = 4ad8108bb54cae58ec150e5ea0787ef5707c9fbf
+          python3 - <<'PY'
+          import json,os,pathlib
+          P=pathlib.Path
+          rows=[]
+          for line in P('curriculum/UPSTREAM.sha256').read_text().splitlines():
+              h,p=line.split(None,1)
+              if p.endswith('.rs'):
+                  rows.append(dict(name=P(p).stem,path=p,sha=h))
+          assert len(rows)==30 and len({r['name'] for r in rows})==30
+          P('curriculum/ROSTER.json').write_text(json.dumps(rows,indent=2))
+          with open(os.environ['GITHUB_OUTPUT'],'a') as f:
+              f.write('seats='+json.dumps({'include':rows},separators=(',',':'))+'\n')
+          print('CROWN_ROSTER|sources=30|authenticated_manifest=1|json=0')
+          PY
+      - name: Generate complete Wolfram-rule curriculum and import licensed public numerical data
+        run: |
+          set -euo pipefail
+          cd curriculum
+          python3 ../research/acer-contract/wolfram_crown_curriculum.py | tee CURRICULUM.hbp
+          cat > ATTRIBUTION.txt <<'NOTICE'
+          Generated numerical trajectories: independent implementation of elementary cellular automata.
+          Reference: https://reference.wolfram.com/language/ref/CellularAutomaton.html
+          Supplementary published dataset: Wolfram Research, "Repetition Periods for Elementary Cellular Automata" (2017), Stephen Wolfram.
+          DOI: https://doi.org/10.24097/wolfram.75508.data
+          License: CC BY-SA 4.0 https://creativecommons.org/licenses/by-sa/4.0/
+          https://datarepository.wolframcloud.com/resources/Repetition-Periods-for-Elementary-Cellular-Automata
+          If included, the CSV is appended unchanged to the training corpus with length framing. Dataset-bearing artifacts retain attribution and applicable share-alike terms.
+          No private Wolfram Alpha service cache, no copied MathWorld prose.
+          NOTICE
+          if curl -fL --max-time 60 --retry 2 'https://www.wolframcloud.com/obj/2757a73f-20db-4695-84fa-df7072951920' -o published.csv && python3 - <<'PY'
+          import csv,pathlib
+          p=pathlib.Path('published.csv')
+          b=p.read_bytes()
+          assert 0<len(b)<10_000_000 and b'<!doctype' not in b.lower() and b'<html' not in b.lower()
+          rows=list(csv.reader(b.decode('utf-8-sig').splitlines()))
+          assert len(rows)>=5 and max(map(len,rows))>=2
+          with open('train.bin','ab') as f:
+              f.write(b'WOLFRAMCSV1'+len(b).to_bytes(8,'little')+b)
+          print('WOLFRAM_PUBLISHED|status=PASS|bytes='+str(len(b))+'|license=CC-BY-SA-4.0|json=0')
+          PY
+          then
+            echo 'WOLFRAM_PUBLISHED|status=INCLUDED|json=0' | tee PUBLIC.hbp
+          else
+            rm -f published.csv
+            echo 'WOLFRAM_PUBLISHED|status=HOLD|reason=download_or_format|generated_rules_only=1|json=0' | tee PUBLIC.hbp
+          fi
+          sha256sum train.bin test.bin ROSTER.json ATTRIBUTION.txt > ROOT.sha256
+      - uses: actions/upload-artifact@v4
+        with:
+          name: wolfram-curriculum
+          path: curriculum/
+          compression-level: 0
+  expose:
+    needs: curriculum
+    runs-on: ubuntu-24.04
+    timeout-minutes: 350
+    strategy:
+      fail-fast: false
+      max-parallel: 5
+      matrix: ${{ fromJSON(needs.curriculum.outputs.seats) }}
+    env:
+      SEAT: ${{ matrix.name }}
+      SOURCE_PATH: ${{ matrix.path }}
+      SOURCE_SHA: ${{ matrix.sha }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: a1b8aeba184ad339824d60ec5f13ad9aec3c9277
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: wolfram-curriculum
+          path: curriculum
+      - name: Expose original frozen source to common curriculum
+        run: |
+          set -euo pipefail
+          mkdir work receipt
+          (cd curriculum && sha256sum -c ROOT.sha256)
+          curl -fL --retry 3 "$UPSTREAM/$SOURCE_PATH" -o original.rs
+          printf '%s  original.rs\n' "$SOURCE_SHA" | sha256sum -c -
+          cp curriculum/ATTRIBUTION.txt receipt/
+          printf '%s\n' "$SOURCE_SHA" > receipt/ORIGINAL.sha256
+          if [ "$SEAT" = cm3t ]; then
+            echo 'WOLFRAM_TEACHER|status=HOLD|seat=cm3t|reason=legacy_float_predictor_integer_only_gate|json=0' | tee receipt/TEACH.hbp
+            exit 0
+          fi
+          cp research/acer-contract/triadic_distilled_student.rs work/student.rs
+          python3 research/acer-contract/wolfram_crown_teacher_build.py original.rs
+          rustup toolchain install 1.81.0 --profile minimal --component clippy
+          rustup run 1.81.0 clippy-driver --edition=2021 -O -C strip=symbols -F unsafe_code -F clippy::float_arithmetic -F clippy::float_cmp -F clippy::cast_precision_loss work/teacher.rs -o teacher
+          sha256sum original.rs work/teacher.rs work/student.rs teacher > receipt/SOURCE.sha256
+          /usr/bin/time -v -o receipt/TEACH.time ./teacher curriculum/train.bin curriculum/test.bin receipt/prior | tee receipt/TEACH.hbp
+          (cd receipt && sha256sum prior TEACH.hbp > ROOT.sha256)
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: wolfram-seat-${{ matrix.name }}
+          path: receipt/
+          compression-level: 0
+  collective:
+    needs: [curriculum,expose]
+    if: ${{ always() && needs.curriculum.result == 'success' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: a1b8aeba184ad339824d60ec5f13ad9aec3c9277
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: wolfram-curriculum
+          path: curriculum
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: wolfram-seat-*
+          path: seats
+      - name: Form collective from authenticated contributions only
+        run: |
+          set -euo pipefail
+          mkdir receipts root work
+          (cd curriculum && sha256sum -c ROOT.sha256)
+          python3 - <<'PY'
+          import pathlib,hashlib,json,array,sys
+          P=pathlib.Path
+          assert sys.byteorder=='little'
+          roster=json.loads(P('curriculum/ROSTER.json').read_text())
+          n=1<<20
+          total=[0]*n;ok=[];hold=[]
+          for row in roster:
+              name=row['name'];d=P('seats')/('wolfram-seat-'+name)
+              if not (d/'prior').is_file():
+                  hold.append(name);continue
+              assert (d/'ORIGINAL.sha256').read_text().strip()==row['sha']
+              for line in (d/'ROOT.sha256').read_text().splitlines():
+                  h,p=line.split(None,1);assert hashlib.sha256((d/p).read_bytes()).hexdigest()==h
+              assert 'status=PASS' in (d/'TEACH.hbp').read_text()
+              b=(d/'prior').read_bytes();assert len(b)==9+2*n and b[:9]==b'TRIDST01\x01'
+              values=array.array('H');values.frombytes(b[9:])
+              for i,p in enumerate(values):total[i]+=p
+              ok.append(name)
+          print('WOLFRAM_FANIN|registered=30|contributors='+str(len(ok))+'|held='+','.join(hold)+'|json=0')
+          P('receipts/CONTRIBUTORS.json').write_text(json.dumps(dict(contributors=ok,held=hold),indent=2))
+          assert set(hold)=={'cm3t'} and len(ok)==29, 'incomplete integer roster: do not claim collective acceptance'
+          p=array.array('H',((x+len(ok)//2)//len(ok) for x in total))
+          P('root/prior').write_bytes(b'TRIDST01\x01'+p.tobytes())
+          P('cold.prior').write_bytes(b'TRIDST01\x01'+array.array('H',[32768]*n).tobytes())
+          PY
+          cp curriculum/ATTRIBUTION.txt receipts/
+          cat curriculum/PUBLIC.hbp | tee receipts/PUBLIC.hbp
+      - name: Original range coder and teacher-free student
+        run: |
+          set -euo pipefail
+          curl -fL --retry 3 "$UPSTREAM/rust/variants/vc65.rs" -o vc65.rs
+          printf '%s  vc65.rs\n' 30eaf5210f2d9e353d88cca07afe9af039ad5b19ae8871acd1cc6bef798408f3 | sha256sum -c -
+          cp research/acer-contract/triadic_distilled_student.rs work/student.rs
+          python3 - <<'PY'
+          import pathlib,re
+          P=pathlib.Path
+          s=P('vc65.rs').read_text();s=s[:s.rfind('fn main(')]
+          s=re.sub(r'\(0\.3\s*\*\s*65536\.0\)\s*as\s*i32','19660i32',s)
+          s=re.sub(r'\(0\.2\s*\*\s*65536\.0\)\s*as\s*i32','13107i32',s)
+          P('work/main.rs').write_text(s+'\n'+P('research/acer-contract/wolfram_crown_student.rs').read_text())
+          PY
+          rustup toolchain install 1.81.0 --profile minimal --component clippy
+          rustup run 1.81.0 clippy-driver --edition=2021 -O -C strip=symbols -F unsafe_code -F clippy::float_arithmetic -F clippy::float_cmp -F clippy::cast_precision_loss work/main.rs -o root/player
+          ./root/player encode root/prior curriculum/test.bin root/archive | tee receipts/ENC.hbp
+          ./root/player encode cold.prior curriculum/test.bin cold.arc | tee receipts/COLD.hbp
+          raw=$(stat -c %s curriculum/test.bin)
+          for arm in collective cold; do
+            if [ "$arm" = collective ]; then prior=root/prior; archive=root/archive; else prior=cold.prior; archive=cold.arc; fi
+            paid=$(($(stat -c %s "$prior")+$(stat -c %s "$archive")+$(stat -c %s root/player)))
+            printf 'WOLFRAM_FROZEN|arm=%s|raw=%s|paid=%s|bpc_numerator=%s|bpc_denominator=%s|heldout=1|json=0\n' "$arm" "$raw" "$paid" "$((8*paid))" "$raw" | tee -a receipts/FREEZE.hbp
+          done
+          (cd root && sha256sum player prior archive) > receipts/ROOT.sha256
+          sed -n 's/  test.bin$/  restored/p' curriculum/ROOT.sha256 > receipts/EXPECTED.sha256
+      - uses: actions/upload-artifact@v4
+        with:
+          name: wolfram-collective-root
+          path: root/
+          compression-level: 0
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: wolfram-collective-receipts
+          path: receipts/
+  play:
+    needs: collective
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: wolfram-collective-root
+          path: root
+      - uses: actions/download-artifact@v4
+        with:
+          name: wolfram-collective-receipts
+          path: receipts
+      - name: Offline teacher-free exact held-out playback
+        run: |
+          set -euo pipefail
+          cd root
+          test "$(find . -maxdepth 1 -type f | wc -l)" = 3
+          sha256sum -c ../receipts/ROOT.sha256
+          chmod 700 player
+          sudo unshare --net -- setpriv --reuid="$(id -u)" --regid="$(id -g)" --init-groups env -i PATH=/usr/bin:/bin HOME="$PWD" ./player decode prior archive restored | tee ../receipts/PLAY.hbp
+          cmp ../receipts/ENC.hbp ../receipts/PLAY.hbp
+          sha256sum -c ../receipts/EXPECTED.sha256
+          echo 'WOLFRAM_COLLECTIVE_ACCEPT|status=PASS|native_contributors=29|legacy_float_hold=1|heldout=1|teacher_free=1|network_isolated=1|json=0' | tee ../receipts/ACCEPT.hbp
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: wolfram-collective-accept
+          path: receipts/
