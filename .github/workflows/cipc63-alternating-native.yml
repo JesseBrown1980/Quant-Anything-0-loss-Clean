@@ -1,0 +1,32 @@
+name: CIPC63 independent native alternating law verification
+on:
+  push:
+    branches: [research/rainbonty-crown-replay-20261206]
+    paths: ['.github/workflows/cipc63-alternating-native.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - name: Authenticate P-NP control and compile
+        run: |
+          set -euo pipefail
+          mkdir receipts
+          curl -fL --retry 5 https://raw.githubusercontent.com/JesseBrown1980/P-NP/e6751edeee405be41ab1185395286f1031f48920/research/collective-coin/cipc63_alternating_control.rs -o control.rs
+          test "$(git hash-object control.rs)" = bbd9f6670e990522ce318319f1143340cfed8303
+          rustup toolchain install 1.81.0 --profile minimal --component clippy
+          rustup run 1.81.0 clippy-driver --edition=2021 -O -C strip=symbols -F unsafe_code -F clippy::float_arithmetic -F clippy::float_cmp -F clippy::cast_precision_loss control.rs -o control
+          sha256sum control.rs control > receipts/SOURCE.sha256
+      - name: Independent native exact replay
+        run: |
+          set -euo pipefail
+          sudo unshare --net -- setpriv --reuid="$(id -u)" --regid="$(id -g)" --init-groups env -i PATH=/usr/bin:/bin HOME="$PWD" ./control | tee receipts/ACCEPT.hbp
+          grep -Fx 'CIPC63_ACCEPT|status=PASS|original_cipc62=0|p_np_proof=0|json=0' receipts/ACCEPT.hbp
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: cipc63-native-control-receipt
+          path: receipts/
