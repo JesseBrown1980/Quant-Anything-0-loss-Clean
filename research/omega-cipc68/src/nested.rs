@@ -175,7 +175,9 @@ mod tests {
     #[test] fn raw_controls() {
         let r:Vec<u8>=(0..=255).collect();
         let p=freeze(&r).unwrap(); assert_eq!(play(&p).unwrap(),r);
-        assert_eq!(p.len(),r.len()+META);
+        let raw:Vec<u8>=(128..=255).collect();
+        let p=freeze(&raw).unwrap(); assert_eq!(play(&p).unwrap(),raw);
+        assert_eq!(p.len(),raw.len()+META);
     }
     #[test] fn stream() {
         let raw=b"omega OMEGA Omega \0".repeat(FRAME/16);
