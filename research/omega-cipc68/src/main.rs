@@ -1,4 +1,5 @@
 #![forbid(unsafe_code)]
+mod nested;
 use std::collections::BTreeMap;
 use std::fs::File;
 use std::io::{self, BufReader, BufWriter, Read, Write};
@@ -186,7 +187,7 @@ fn main()->io::Result<()> {
     let args:Vec<_>=std::env::args().collect(); need(args.len()==4)?;
     let r=BufReader::new(File::open(&args[2])?);
     let w=BufWriter::new(File::create(&args[3])?);
-    match args[1].as_str() {"encode"=>encode(r,w),"decode"=>decode(r,w),_=>Err(invalid())}
+    match args[1].as_str() {"encode"=>encode(r,w),"decode"=>decode(r,w),"encode-nested"=>nested::encode(r,w),"decode-nested"=>nested::decode(r,w),_=>Err(invalid())}
 }
 #[cfg(test)]
 mod tests {
