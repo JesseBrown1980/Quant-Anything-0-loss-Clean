@@ -1,0 +1,239 @@
+name: CIPC77 three universes native glyph intake
+on:
+  push:
+    branches: [research/cipc77-three-universes-20261207]
+    paths: ['.github/workflows/cipc77-three-universes.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+env:
+  GH_TOKEN: ${{ github.token }}
+jobs:
+  base:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          run-id: 47508541816
+          github-token: ${{ github.token }}
+          name: recursive-continuous-banks
+          path: ancestral
+      - name: Authenticate original native glyph engine and ancestral bank
+        run: python3 research/acer-contract/cipc77_universes.py base
+      - uses: actions/upload-artifact@v4
+        with:
+          name: universe-native-base
+          path: base/
+  source:
+    needs: base
+    runs-on: ubuntu-24.04
+    timeout-minutes: 350
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: universe-native-base
+          path: base
+      - uses: actions/download-artifact@v4
+        with:
+          run-id: 47903755389
+          github-token: ${{ github.token }}
+          pattern: asolaria-source-shard-*
+          path: sources
+      - uses: actions/download-artifact@v4
+        with:
+          run-id: 47903755389
+          github-token: ${{ github.token }}
+          name: asolaria-hub-source
+          path: hub
+      - name: Deduplicate all captured source bodies and run native glyph discovery
+        run: |
+          set -euo pipefail
+          (cd base; sha256sum -c SHA256SUMS)
+          chmod 700 base/ix
+          python3 research/acer-contract/cipc77_universes.py sources | tee SOURCE.hbp
+          python3 research/acer-contract/cipc77_universes.py discover source-train.bin source-counts
+      - uses: actions/upload-artifact@v4
+        with:
+          name: source-counts
+          path: source-counts/
+      - uses: actions/upload-artifact@v4
+        with:
+          name: source-holdout
+          path: |
+            source-hold.bin
+            source-hold.sha256
+            SOURCE.hbp
+          compression-level: 0
+  wiki:
+    needs: base
+    runs-on: ubuntu-24.04
+    timeout-minutes: 350
+    strategy:
+      fail-fast: false
+      max-parallel: 10
+      matrix:
+        part: ["00", "01", "02", "03", "04", "05", "06", "07", "08", "09", "10", "11", "12", "13", "14", "15", "16", "17", "18"]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: universe-native-base
+          path: base
+      - uses: actions/download-artifact@v4
+        with:
+          run-id: 46547067299
+          github-token: ${{ github.token }}
+          name: wiki10-quant-part-${{ matrix.part }}
+          path: input
+      - name: Reconstruct authenticated original Wiki10 partition and learn glyphs
+        run: |
+          set -euo pipefail
+          (cd base; sha256sum -c SHA256SUMS)
+          chmod 700 base/ix
+          test "$(git hash-object rust/src/main.rs)" = c836e8f0fc478d641c9fee00f38b5be6d5ba20c4
+          rustup toolchain install 1.81.0 --profile minimal --component clippy
+          mkdir work
+          rustup run 1.81.0 clippy-driver --edition=2021 -O -F unsafe_code -F clippy::float_arithmetic -F clippy::float_cmp -F clippy::cast_precision_loss rust/src/main.rs -o work/asolaria_codex
+          xz -dc master-key/masterkey.xz > work/key.raw
+          python3 research/acer-contract/cipc77_universes.py wiki "${{ matrix.part }}"
+          python3 research/acer-contract/cipc77_universes.py discover wiki.raw wiki-counts
+      - uses: actions/upload-artifact@v4
+        with:
+          name: wiki-counts-${{ matrix.part }}
+          path: wiki-counts/
+  collective:
+    needs: [source, wiki]
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: universe-native-base
+          path: base
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: '*-counts*'
+          path: counts
+      - name: Freeze equal-budget Asolaria Wikipedia and balanced joint banks
+        run: |
+          set -euo pipefail
+          (cd base; sha256sum -c SHA256SUMS)
+          python3 research/acer-contract/cipc77_universes.py merge
+      - uses: actions/upload-artifact@v4
+        with:
+          name: three-universe-banks
+          path: banks/
+  evaluate:
+    needs: collective
+    runs-on: ubuntu-24.04
+    timeout-minutes: 350
+    strategy:
+      fail-fast: false
+      matrix:
+        arm: [inherited, asolaria, wiki, joint]
+        domain: [source, wiki]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: universe-native-base
+          path: base
+      - uses: actions/download-artifact@v4
+        with:
+          name: three-universe-banks
+          path: banks
+      - uses: actions/download-artifact@v4
+        if: matrix.domain == 'source'
+        with:
+          name: source-holdout
+      - uses: actions/download-artifact@v4
+        if: matrix.domain == 'wiki'
+        with:
+          run-id: 46547067299
+          github-token: ${{ github.token }}
+          name: wiki10-quant-part-19
+          path: input
+      - name: Authenticate holdout and encode with frozen native glyph bank
+        env:
+          ARM: ${{ matrix.arm }}
+          DOMAIN: ${{ matrix.domain }}
+        run: |
+          set -euo pipefail
+          (cd base; sha256sum -c SHA256SUMS)
+          (cd banks; sha256sum -c SHA256SUMS)
+          if [ "$DOMAIN" = wiki ]; then
+            test "$(git hash-object rust/src/main.rs)" = c836e8f0fc478d641c9fee00f38b5be6d5ba20c4
+            rustup toolchain install 1.81.0 --profile minimal --component clippy
+            mkdir work
+            rustup run 1.81.0 clippy-driver --edition=2021 -O -F unsafe_code -F clippy::float_arithmetic -F clippy::float_cmp -F clippy::cast_precision_loss rust/src/main.rs -o work/asolaria_codex
+            xz -dc master-key/masterkey.xz > work/key.raw
+            python3 research/acer-contract/cipc77_universes.py wiki 19
+            raw=wiki.raw
+          else
+            sha256sum -c source-hold.sha256
+            raw=source-hold.bin
+          fi
+          mkdir root receipts
+          cp base/{ix,glyph.bin} root/
+          cp "banks/$ARM.bank" root/bank
+          chmod 700 root/ix
+          root/ix encode root/glyph.bin root/bank < "$raw" > root/archive 2> receipts/ENC.hbp
+          sha256sum "$raw" | sed "s|  $raw$|  restored|" > receipts/EXPECTED.sha256
+          (cd root; sha256sum ix glyph.bin bank archive > SHA256SUMS)
+          paid=0; for f in root/*; do paid=$((paid+$(stat -c%s "$f"))); done
+          n=$(stat -c%s "$raw")
+          printf 'UNIVERSE_FREEZE|domain=%s|arm=%s|raw=%s|paid=%s|bpc_numerator=%s|bpc_denominator=%s\n' "$DOMAIN" "$ARM" "$n" "$paid" "$((8*paid))" "$n" | tee receipts/FREEZE.hbp
+      - uses: actions/upload-artifact@v4
+        with:
+          name: universe-root-${{ matrix.domain }}-${{ matrix.arm }}
+          path: root/
+          compression-level: 0
+      - uses: actions/upload-artifact@v4
+        with:
+          name: universe-receipts-${{ matrix.domain }}-${{ matrix.arm }}
+          path: receipts/
+  play:
+    needs: evaluate
+    runs-on: ubuntu-24.04
+    timeout-minutes: 350
+    strategy:
+      fail-fast: false
+      matrix:
+        arm: [inherited, asolaria, wiki, joint]
+        domain: [source, wiki]
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: universe-root-${{ matrix.domain }}-${{ matrix.arm }}
+          path: root
+      - uses: actions/download-artifact@v4
+        with:
+          name: universe-receipts-${{ matrix.domain }}-${{ matrix.arm }}
+          path: receipts
+      - name: Source-free isolated native reconstruction
+        run: |
+          set -euo pipefail
+          cd root
+          sha256sum -c SHA256SUMS
+          chmod 700 ix
+          sudo unshare --net -- setpriv --reuid="$(id -u)" --regid="$(id -g)" --init-groups env -i PATH=/usr/bin:/bin HOME="$PWD" ./ix decode glyph.bin bank < archive > restored 2> ../receipts/PLAY.hbp
+          sha256sum -c ../receipts/EXPECTED.sha256
+          sed 's/phase=encode/phase=decode/' ../receipts/ENC.hbp | cmp - ../receipts/PLAY.hbp
+          echo 'UNIVERSE_ACCEPT|status=PASS|network_isolated=1|gain_not_implied=1' | tee ../receipts/ACCEPT.hbp
+      - uses: actions/upload-artifact@v4
+        with:
+          name: universe-accept-${{ matrix.domain }}-${{ matrix.arm }}
+          path: receipts/
