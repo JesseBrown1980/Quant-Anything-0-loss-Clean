@@ -1,0 +1,97 @@
+name: CIPC76 nonlinear multilag wave functions
+on:
+  push:
+    branches: [research/cipc76-nonlinear-wave-20261207]
+    paths: ['.github/workflows/cipc76-multilag.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  fit:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        order: [sequential, half, third]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          run-id: 47947026020
+          github-token: ${{ github.token }}
+          name: wave-training-traces-${{ matrix.order }}
+          path: checkpoints
+      - uses: actions/download-artifact@v4
+        with:
+          run-id: 47947026020
+          github-token: ${{ github.token }}
+          name: wave-acceptance-${{ matrix.order }}
+          path: parent
+      - name: Verify parent trace and Rust 1.81
+        run: |
+          set -euo pipefail
+          grep -F 'CIPC74_ACCEPT|status=PASS' parent/ACCEPT.hbp
+          sha256sum -c parent/TRACE.sha256
+          rustup toolchain install 1.81.0 --profile minimal --component clippy
+          f=research/acer-contract/cipc76_multilag.rs
+          rustup run 1.81.0 rustc --edition=2021 --test -O "$f" -o tests
+          ./tests
+          rustup run 1.81.0 clippy-driver --edition=2021 -O -D warnings -F unsafe_code -F clippy::float_arithmetic -F clippy::float_cmp -F clippy::cast_precision_loss "$f" -o player
+      - name: Select by validation bytes, score chronological test, freeze both arms
+        run: |
+          set -euo pipefail
+          mkdir roots receipts
+          ./player fit checkpoints/wave.bin roots | tee receipts/FIT.hbp
+          cp player roots/
+          mv roots/*.expected receipts/
+          (cd roots; sha256sum *.law player) > receipts/ROOT.sha256
+          (cd receipts; sha256sum *.expected) > receipts/EXPECTED.sha256
+          printf 'SCOPE|reused_trace=1|exploratory=1|fresh_schedule_acceptance_pending=1\n' > receipts/SCOPE.hbp
+      - uses: actions/upload-artifact@v4
+        with:
+          name: multilag-roots-${{ matrix.order }}
+          path: roots/
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: multilag-receipts-${{ matrix.order }}
+          path: receipts/
+  play:
+    needs: fit
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        order: [sequential, half, third]
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: multilag-roots-${{ matrix.order }}
+          path: roots
+      - uses: actions/download-artifact@v4
+        with:
+          name: multilag-receipts-${{ matrix.order }}
+          path: receipts
+      - name: Isolated independent exact reconstruction
+        run: |
+          set -euo pipefail
+          (cd receipts; sha256sum -c EXPECTED.sha256)
+          cd roots
+          sha256sum -c ../receipts/ROOT.sha256
+          chmod 700 player
+          for f in *.law; do
+            n=${f%.law}; c=${n%-*}
+            sudo unshare --net -- setpriv --reuid="$(id -u)" --regid="$(id -g)" --init-groups env -i PATH=/usr/bin:/bin HOME="$PWD" ./player play "$f" restored
+            cmp restored "../receipts/$c.expected"
+          done
+          echo 'CIPC76_ACCEPT|status=PASS|roots=12|network_isolated=1|gain_not_implied=1' | tee ../receipts/ACCEPT.hbp
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: multilag-acceptance-${{ matrix.order }}
+          path: receipts/
