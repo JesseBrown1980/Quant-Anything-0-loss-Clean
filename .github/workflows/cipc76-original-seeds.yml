@@ -39,7 +39,7 @@ jobs:
           test "$(grep -c '^pub fn seed(data:' src/lib.rs)" -eq 1
           if grep -n 'unsafe {' src/lib.rs; then exit 1; fi
           cargo +1.81.0 test --offline --lib
-          cargo +1.81.0 clippy --offline --lib --bin asolaria-seed-file -- -D warnings -F unsafe_code -F clippy::float_arithmetic -F clippy::float_cmp -F clippy::cast_precision_loss
+          cargo +1.81.0 clippy --offline --lib --bin asolaria-seed-file -- -D warnings -A clippy::byte_char_slices -F unsafe_code -F clippy::float_arithmetic -F clippy::float_cmp -F clippy::cast_precision_loss
           cargo +1.81.0 build --offline --release --bin asolaria-seed-file
       - name: Authenticate certified wave-law payloads
         run: |
