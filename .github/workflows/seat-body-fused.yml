@@ -1,0 +1,135 @@
+name: Cross-seat fused regenerative body player
+on:
+  push:
+    branches: [research/seat-body-dependency-audit-20261208]
+    paths: ['.github/workflows/seat-body-fused.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  freeze:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Authenticate accepted alias and relation roots
+        run: |
+          set -euo pipefail
+          gh run download 48039522324 -n body-alias-root -D base
+          gh run download 48039522324 -n body-alias-acceptance -D accepted
+          gh run download 48035376830 -n body-rel-root -D previous
+          gh run download 48035376830 -n body-rel-acceptance -D prior-accept
+          grep -Fx 'ALIAS_ACCEPT|status=PASS|source_bytes=19131984|baseline=7089402|candidate=7089371|saved=31|body=6226880|economics=ADMIT|derived_streams=2|extra_executable=0|standalone_key=NOT_ESTABLISHED' accepted/ACCEPT.hbp
+          grep -Fx 'BODY_REL_ACCEPT|status=PASS|source_bytes=19131984|baseline_paid=7089402|candidate_paid=7123942|net_saved=-34540|economics=REJECT|raw_wire_retained=0|missing_pack_rejected=1|standalone_key=NOT_ESTABLISHED' prior-accept/ACCEPT.hbp
+          (cd base; sha256sum --strict -c SHA256SUMS)
+          (cd previous; sha256sum --strict -c SHA256SUMS)
+          cp -r base control
+          cp -r base fused
+      - name: Compile control and fused inverse with identical integer-only settings
+        run: |
+          set -euo pipefail
+          rustup toolchain install 1.81.0 --profile minimal --component clippy
+          compile() {
+            rustup run 1.81.0 clippy-driver --edition=2021 -O -C strip=symbols -F unsafe_code -F clippy::float_arithmetic -F clippy::float_cmp -F clippy::cast_precision_loss "$1" -o "$2"
+          }
+          compile research/omega-cipc79/inherit.rs control-player
+          compile research/seat-body-audit/inherit_rel.rs fused-player
+          xz -6 -c control-player > control/inherit-player.xz
+          xz -6 -c fused-player > fused/inherit-player.xz
+          cp previous/body.pack.xz fused/
+          rm fused/independent.tar.xz
+          mkdir original
+          tar -xJf base/independent.tar.xz -C original
+          for c in 2 3; do ln "original/g0-c$c.wire" "original/g2-c$c.wire"; done
+          xz -dc fused/body.pack.xz > body.pack
+          ./fused-player expand-rel body.pack regenerated
+          diff -r original regenerated
+          python3 - <<'PY'
+          from pathlib import Path
+          p=Path("fused/play.sh")
+          s=p.read_text()
+          old='\n'.join(['xz -dc independent.tar.xz | tar -xf - -C "$work/wire"','test ! -e "$work/wire/g2-c2.wire" && test ! -e "$work/wire/g2-c3.wire"','for c in 2 3; do ln "$work/wire/g0-c$c.wire" "$work/wire/g2-c$c.wire"; done'])
+          new='\n'.join(['xz -dc body.pack.xz > "$work/body.pack"','"$work/inherit" expand-rel "$work/body.pack" "$work/wire"','rm "$work/body.pack"'])
+          assert s.count(old)==1
+          p.write_text(s.replace(old,new))
+          PY
+          for arm in control fused; do
+            rm "$arm/SHA256SUMS"
+            (cd "$arm"; find . -type f -print0 | sort -z | xargs -0 sha256sum) > manifest
+            mv manifest "$arm/SHA256SUMS"
+            paid=$(find "$arm" -type f -printf '%s\n' | awk '{s+=$1}END{print s}')
+            printf 'FUSED_FREEZE|arm=%s|paid=%s|inherit_player=%s|wire_parity=PASS\n' "$arm" "$paid" "$(stat -c%s "$arm/inherit-player.xz")" | tee -a COST.hbp
+          done
+          rm -rf original regenerated body.pack control-player fused-player base previous
+      - uses: actions/upload-artifact@v4
+        with:
+          name: fused-control-root
+          path: control/
+          compression-level: 0
+      - uses: actions/upload-artifact@v4
+        with:
+          name: fused-relation-root
+          path: fused/
+          compression-level: 0
+  play:
+    needs: freeze
+    runs-on: ubuntu-24.04
+    strategy:
+      matrix:
+        arm: [control, relation]
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: fused-${{ matrix.arm }}-root
+          path: root
+      - name: Offline reconstruction and negative control
+        working-directory: root
+        env:
+          ARM: ${{ matrix.arm }}
+        run: |
+          set -euo pipefail
+          sha256sum --strict -c SHA256SUMS
+          test ! -e keys && test ! -e body-player.xz
+          paid=$(find . -type f -printf '%s\n' | awk '{s+=$1}END{print s}')
+          play() { sudo unshare --net -- setpriv --reuid="$(id -u)" --regid="$(id -g)" --init-groups env -i PATH=/usr/bin:/bin HOME="$PWD" bash play.sh "$1"; }
+          play ../restored
+          test "$(find ../restored -name '*.bin' -printf '%s\n' | awk '{s+=$1}END{print s}')" -eq 19131984
+          if test "$ARM" = relation; then body=body.pack.xz; else body=independent.tar.xz; fi
+          mv "$body" ../missing
+          if play ../negative; then exit 1; fi
+          mv ../missing "$body"
+          sha256sum --strict -c SHA256SUMS
+          mkdir ../result
+          printf 'FUSED_ACCEPT|arm=%s|status=PASS|source_bytes=19131984|paid=%s|body=%s|inherit_player=%s|additional_executable=0|missing_body_rejected=1|standalone_key=NOT_ESTABLISHED\n' "$ARM" "$paid" "$(stat -c%s "$body")" "$(stat -c%s inherit-player.xz)" | tee ../result/ACCEPT.hbp
+      - uses: actions/upload-artifact@v4
+        with:
+          name: fused-${{ matrix.arm }}-accept
+          path: result/
+  compare:
+    needs: play
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: fused-*-accept
+          path: accepted
+      - name: Select only a net reduction against same-build control
+        run: |
+          set -euo pipefail
+          control=$(sed -n 's/.*|paid=\([0-9]*\)|.*/\1/p' accepted/fused-control-accept/ACCEPT.hbp)
+          relation=$(sed -n 's/.*|paid=\([0-9]*\)|.*/\1/p' accepted/fused-relation-accept/ACCEPT.hbp)
+          test -n "$control" && test -n "$relation"
+          admission=REJECT
+          if test "$relation" -lt "$control"; then admission=ADMIT; fi
+          mkdir result
+          printf 'FUSED_COMPARE|control=%s|relation=%s|net_saved=%s|economics=%s|both_exact=1|scope=accepted_wave_population\n' "$control" "$relation" "$((control-relation))" "$admission" | tee result/COMPARE.hbp
+      - uses: actions/upload-artifact@v4
+        with:
+          name: fused-comparison
+          path: result/
