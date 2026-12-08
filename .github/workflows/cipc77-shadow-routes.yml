@@ -2,7 +2,7 @@ name: CIPC77 signed Shadow Cat residual routing
 on:
   push:
     branches: [research/cipc68-glyph-floors-20261207]
-    paths: ['.github/workflows/cipc77-shadow-routes.yml']
+    paths: ['.github/workflows/cipc77-shadow-routes.yml', 'research/omega-cipc77/**']
   workflow_dispatch:
 permissions:
   contents: read
