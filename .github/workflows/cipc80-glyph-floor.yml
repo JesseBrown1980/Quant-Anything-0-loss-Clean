@@ -1,0 +1,122 @@
+name: CIPC80 original glyph hyperstack parity
+on:
+  push:
+    branches: [research/cipc68-glyph-floors-20261207]
+    paths: ['.github/workflows/cipc80-glyph-floor.yml','research/omega-cipc80/**']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  freeze:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Authenticate original source and accepted inherited keys
+        run: |
+          set -euo pipefail
+          test "$(git hash-object research/original-quants/recovered/glyph_hyperstack_first_floor_v1.py.reference.txt)" = da32fa173004ff21b836b459a8497567eaee59e7
+          test "$(git hash-object research/acer-contract/cipc23_sha256.rs)" = 0ad5c7422d4c57a52edf099d34ee4e914cce7bf7
+          gh run download 48026151566 -n inherit79-frozen-root -D parent
+          gh run download 48026151566 -n inherit79-frozen-accept -D accepted
+          grep -Fx 'INHERIT79_ACCEPT|mode=frozen|status=PASS|paid_bytes=7116993|wire_bytes=6227072|source_bytes=19131984|exact_child_keys=9|missing_bank_rejected=1|parent_swap_rejected=1|scope=related_wave_populations' accepted/ACCEPT.hbp
+          (cd parent; sha256sum -c SHA256SUMS)
+          test "$(find parent/keys -name '*.key' | wc -l)" -eq 9
+      - name: Native 30-pass per-key learner and archival reference parity
+        run: |
+          set -euo pipefail
+          rustup toolchain install 1.81.0 --profile minimal --component clippy
+          src=research/omega-cipc80/glyph_floor.rs
+          rustup run 1.81.0 clippy-driver --edition=2021 -O -D warnings -A clippy::manual_div_ceil -F unsafe_code -F clippy::float_arithmetic -F clippy::float_cmp -F clippy::cast_precision_loss "$src" -o glyph-player
+          mkdir root oracle
+          cp parent/keys/*.key oracle/
+          (cd oracle; sha256sum *.key) > root/KEYS.sha256
+          for key in oracle/*.key; do
+            name=$(basename "$key" .key)
+            ./glyph-player train "$key" "$name" "root/$name.glyph"
+          done
+          # Original reference is used only as an independent verification oracle.
+          python3 - <<'PY'
+          import pathlib, runpy, struct
+          src=runpy.run_path('research/original-quants/recovered/glyph_hyperstack_first_floor_v1.py.reference.txt')
+          passes=rules=0
+          for p in sorted(pathlib.Path('oracle').glob('*.key')):
+              b=p.read_bytes(); assert len(b)==3078
+              r=src['_train_cube'](p.stem,b,src['CANONICAL_SEATS'][0],30,1)
+              w=(pathlib.Path('root')/(p.stem+'.glyph')).read_bytes()
+              n,k,m=struct.unpack_from('<IHI',w,8)
+              native=list(struct.iter_unpack('<HH',w[18:18+4*k]))
+              tokens=[x[0] for x in struct.iter_unpack('<H',w[18+4*k:])]
+              assert n==len(b) and m==len(tokens)
+              assert native==[(x['left'],x['right']) for x in r['accepted_merges']]
+              assert tokens==r['final_tokens'] and r['restore']
+              passes+=len(r['passes']);rules+=k
+          assert passes==270
+          print(f'GLYPH80_PARITY|keys=9|passes={passes}|votes={passes*30}|rules={rules}|exact_reference=1')
+          PY
+          xz -6 -c glyph-player > root/player.xz
+          tar --sort=name --format=ustar --mtime=@0 --owner=0 --group=0 --numeric-owner -cf - -C root $(cd root; printf '%s ' *.glyph) | xz -6 > root/glyphs.tar.xz
+          rm root/*.glyph
+          tar --sort=name --format=ustar --mtime=@0 --owner=0 --group=0 --numeric-owner -cf - -C oracle . | xz -6 > control.tar.xz
+          cat > root/play.sh <<'SH'
+          #!/bin/bash
+          set -euo pipefail
+          out=$(realpath -m "$1")
+          work=$(mktemp -d)
+          trap 'rm -rf "$work"' EXIT
+          xz -dc player.xz > "$work/player"
+          chmod 700 "$work/player"
+          mkdir "$work/packets" "$out"
+          xz -dc glyphs.tar.xz | tar -xf - -C "$work/packets"
+          test "$(find "$work/packets" -name '*.glyph' | wc -l)" -eq 9
+          for g in 0 1 2; do
+            for k in 0 1 2; do
+              name="g$g-k$k"
+              "$work/player" play "$work/packets/$name.glyph" "$out/$name.key"
+            done
+          done
+          expected="$PWD/KEYS.sha256"
+          (cd "$out"; sha256sum -c "$expected")
+          SH
+          (cd root; sha256sum KEYS.sha256 player.xz glyphs.tar.xz play.sh) > manifest
+          mv manifest root/SHA256SUMS
+          paid=$(find root -type f -printf '%s\n' | awk '{s+=$1}END{print s}')
+          printf 'GLYPH80_COST|raw_keys=27702|direct_xz=%s|glyph_xz=%s|paid_root=%s|scope=key_only\n' "$(stat -c%s control.tar.xz)" "$(stat -c%s root/glyphs.tar.xz)" "$paid" | tee root/COST.hbp
+      - uses: actions/upload-artifact@v4
+        with:
+          name: glyph80-paid-root
+          path: root/
+          compression-level: 0
+  play:
+    needs: freeze
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: glyph80-paid-root
+          path: root
+      - name: Independent offline exact glyph expansion
+        working-directory: root
+        run: |
+          set -euo pipefail
+          sha256sum -c SHA256SUMS
+          sudo unshare --net -- setpriv --reuid="$(id -u)" --regid="$(id -g)" --init-groups env -i PATH=/usr/bin:/bin HOME="$PWD" bash play.sh ../restored
+          test "$(find ../restored -name '*.key' -printf '%s\n' | awk '{s+=$1}END{print s}')" -eq 27702
+          mv glyphs.tar.xz ../removed
+          if bash play.sh ../negative; then exit 1; fi
+          mv ../removed glyphs.tar.xz
+          sha256sum -c SHA256SUMS
+          mkdir ../result
+          cat COST.hbp
+          printf 'GLYPH80_ACCEPT|keys=9|bytes=27702|passes=270|vantage_votes=8100|missing_bank_rejected=1|status=PASS|scope=first_floor_deterministic_scorers|trained_gnn_fnn=NOT_RUN\n' | tee ../result/ACCEPT.hbp
+      - uses: actions/upload-artifact@v4
+        with:
+          name: glyph80-acceptance
+          path: result/
