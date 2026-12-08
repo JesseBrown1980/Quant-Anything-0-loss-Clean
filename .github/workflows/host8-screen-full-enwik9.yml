@@ -7,7 +7,7 @@ name: Host 8 fix screening on full enwik9
 on:
   push:
     branches: [research/host8-rooms-20261208]
-    paths: ['.github/workflows/host8-screen-full-enwik9.yml']
+    paths: ['.github/workflows/host8-screen-full-enwik9.yml', 'research/host8-rooms/screen-arms.txt']
   workflow_dispatch:
 permissions:
   contents: read
@@ -37,7 +37,13 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           persist-credentials: false
+      - name: Select arms listed in research/host8-rooms/screen-arms.txt (all arms if the file is absent)
+        run: |
+          if [[ -f research/host8-rooms/screen-arms.txt ]] && ! grep -qx "$ARM" research/host8-rooms/screen-arms.txt; then
+            echo "SKIP|arm=$ARM"; echo 'H8_SKIP=1' >> "$GITHUB_ENV"
+          fi
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        if: env.H8_SKIP != '1'
         with:
           repository: JesseBrown1980/P-NP
           ref: f4c73fb630c38fc05628be2e6ff7a78643167867
@@ -48,6 +54,7 @@ jobs:
             policy/PRISM_SOURCE_PIN.hbi
           sparse-checkout-cone-mode: false
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        if: env.H8_SKIP != '1'
         with:
           repository: JesseBrown1980/Quant-anything-0-loss
           ref: e979ebe114f32c5b6ab9c2325e252c4b8ce28ddd
@@ -56,16 +63,23 @@ jobs:
           sparse-checkout: crown-codec/rust/variants/vc65.rs
           sparse-checkout-cone-mode: false
       - name: Pinned source and native integer build
+        if: env.H8_SKIP != '1'
         run: |
           set -euo pipefail
           bash research/host8-rooms/build.sh
           if [[ "$ARM" == cold ]]; then cp omega70 player; else cp omega70h8deep player; fi
           grep -E '^const (TBITS|H8_BITS|H8_DEEP|H8_TABLE_ORDERS|H8_GC_MODE|H8_GC_DIV|H8_EVICT_ANY|H8_INHERIT|H8_KEEP|H8_GC_EVERY):' work/crown-disk-h8deep.rs
       - name: Full enwik9 FREEZE (screening)
+        if: env.H8_SKIP != '1'
         run: |
           set -euo pipefail
-          curl -L --fail --retry 3 --max-time 1800 https://mattmahoney.net/dc/enwik9.zip -o enwik9.zip
-          echo '99cdb5ac84392252d3f0912ccedd195bc95bd80cbef3b0cdf2eee4ad9a3b7a51  enwik9.zip' | sha256sum -c -
+          for attempt in 1 2 3 4; do
+            rm -f enwik9.zip
+            curl -L --fail --retry 5 --retry-all-errors --max-time 1800 https://mattmahoney.net/dc/enwik9.zip -o enwik9.zip || true
+            if echo '99cdb5ac84392252d3f0912ccedd195bc95bd80cbef3b0cdf2eee4ad9a3b7a51  enwik9.zip' | sha256sum -c -; then break; fi
+            if [[ $attempt == 4 ]]; then exit 1; fi
+            sleep $((attempt * 60))
+          done
           unzip -p enwik9.zip enwik9 > enwik9
           rm enwik9.zip
           test "$(stat -c%s enwik9)" -eq 1000000000
