@@ -1,0 +1,92 @@
+name: CIPC80 original Quant bootstrap dependency
+on:
+  push:
+    branches: [research/cipc80-quant-bootstrap-20261207]
+    paths: ['.github/workflows/cipc80-quant-bootstrap.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  freeze:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Authenticate and build original integer Quant machinery
+        run: |
+          set -euo pipefail
+          test "$(git hash-object rust/src/main.rs)" = c836e8f0fc478d641c9fee00f38b5be6d5ba20c4
+          test "$(git hash-object master-key/masterkey.xz)" = 73d96d0c26fdc64eec442be15eb9c1598a63fd62
+          rustup toolchain install 1.81.0 --profile minimal --component clippy
+          mkdir root work receipts
+          rustup run 1.81.0 clippy-driver --edition=2021 -O -C strip=symbols -F unsafe_code -F clippy::float_arithmetic -F clippy::float_cmp -F clippy::cast_precision_loss rust/src/main.rs -o root/quant
+          xz -dc master-key/masterkey.xz > work/original.key
+          test "$(stat -c%s work/original.key)" = 33554432
+          sha256sum work/original.key | sed 's|  work/original.key|  restored.key|' > receipts/EXPECTED.sha256
+          cp master-key/masterkey.xz root/reference.xz
+      - name: Quant the bootstrap key with separate noncircular first order key
+        run: |
+          set -euo pipefail
+          root/quant train root/first.key 1 work/original.key
+          test "$(stat -c%s root/first.key)" = 131072
+          root/quant pack root/first.key 1 work/original.key root/rooms root/stubs
+          root/quant unpack root/first.key 1 root/rooms work/replayed.key
+          cmp work/original.key work/replayed.key
+          python3 - <<'PY'
+          import hashlib,pathlib
+          p=pathlib.Path("root");n=0
+          with (p/"rooms").open("rb") as f,(p/"stubs").open("rb") as s:
+              while b:=f.read(3200):
+                  assert len(b)==3200 and s.read(8)==hashlib.sha256(b).digest()[:8]
+                  n+=1
+              assert not s.read(1)
+          q=sum((p/x).stat().st_size for x in ("first.key","rooms","stubs"))
+          r=(p/"reference.xz").stat().st_size
+          e=(p/"quant").stat().st_size
+          receipt=f"BOOTSTRAP_FREEZE|raw_bytes=33554432|quant_seeds={n}|seed_bytes=3200|quant_paid_dependency={q}|existing_xz_dependency={r}|shared_quant_executable={e}|quant_gain_vs_xz={r-q}|no_circular_key=1|system_xz_runtime_excluded=1"
+          print(receipt);pathlib.Path("receipts/FREEZE.hbp").write_text(receipt+"\n")
+          PY
+          (cd root; sha256sum quant first.key rooms stubs reference.xz > SHA256SUMS)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: bootstrap-candidate-roots
+          path: root/
+          compression-level: 0
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: bootstrap-freeze-receipts
+          path: receipts/
+  play:
+    needs: freeze
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: bootstrap-candidate-roots
+          path: root
+      - uses: actions/download-artifact@v4
+        with:
+          name: bootstrap-freeze-receipts
+          path: receipts
+      - name: Independent source-free key reconstruction under both alternatives
+        run: |
+          set -euo pipefail
+          cd root
+          sha256sum -c SHA256SUMS
+          chmod 700 quant
+          sudo unshare --net -- setpriv --reuid="$(id -u)" --regid="$(id -g)" --init-groups env -i PATH=/usr/bin:/bin HOME="$PWD" ./quant unpack first.key 1 rooms restored.key
+          sha256sum -c ../receipts/EXPECTED.sha256
+          mv restored.key quant-restored.key
+          sudo unshare --net -- setpriv --reuid="$(id -u)" --regid="$(id -g)" --init-groups env -i PATH=/usr/bin:/bin HOME="$PWD" xz -dkc reference.xz > restored.key
+          sha256sum -c ../receipts/EXPECTED.sha256
+          cmp quant-restored.key restored.key
+          echo 'CIPC80_ACCEPT|status=PASS|raw_bytes=33554432|two_exact_paths=1|network_isolated=1|no_circular_key=1|gain_not_implied=1' | tee ../receipts/ACCEPT.hbp
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: bootstrap-acceptance
+          path: receipts/
