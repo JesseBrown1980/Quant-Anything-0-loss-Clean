@@ -1,0 +1,159 @@
+name: CIPC79 recursive three-key law inheritance
+on:
+  push:
+    branches: [research/cipc68-glyph-floors-20261207]
+    paths: ['.github/workflows/cipc79-inheritance.yml','research/omega-cipc79/**']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  freeze:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Authenticate parent keys and certified laws and traces
+        run: |
+          set -euo pipefail
+          gh run download 47958590377 -n integrate78-direct-root -D parent
+          gh run download 47958590377 -n integrate78-direct-accept -D parent-accept
+          grep -Fx 'INTEGRATE78_ACCEPT|mode=direct|status=PASS|keys=9234|source_bytes=6377328|paid_bytes=3175638|bank_bytes=2314900|exact_groups=3|missing_bank_rejected=1|swapped_key_rejected=1|standalone_seed=0' parent-accept/ACCEPT.hbp
+          (cd parent; sha256sum -c SHA256SUMS)
+          gh run download 47952115017 -n law75-candidate-root -D laws
+          gh run download 47952115017 -n law75-accepted-bank -D accepted
+          gh run download 47952115017 -n law75-oracle -D oracle
+          grep -Fx 'LAW75_ACCEPT|scope=wave_only|populations=4|replayed=24|admitted=6|status=PASS|byte_predictor_transfer=NOT_TESTED' accepted/ACCEPT.hbp
+          cmp laws/ROOT.sha256 accepted/ROOT.sha256
+          (cd laws; sha256sum -c ROOT.sha256)
+          (cd oracle; sha256sum -c EXPECTED.sha256)
+          for arm in block-reverse seat-permute both; do
+            gh run download 47950509408 -n "intervention-traces-$arm" -D "$arm"
+            gh run download 47950509408 -n "intervention-accept-$arm" -D "$arm-accept"
+            grep -Fx "CIPC74_ACCEPT|arm=$arm|trades=531441|channels=6|status=PASS|replay=1|frozen_transfer_metrics_in_receipt=1" "$arm-accept/ACCEPT.hbp"
+            sed "s| checkpoints/| $arm/|" "$arm-accept/CHECKPOINTS.sha256" | sha256sum -c -
+          done
+          for ch in 0 1 2 3 4 5; do dd if="laws/original-$ch.law" bs=1 skip=16 count=16 status=none; done > initial.bank
+          test "$(stat -c%s initial.bank)" -eq 96
+      - name: Native integer-only recursive learner
+        run: |
+          set -euo pipefail
+          rustup toolchain install 1.81.0 --profile minimal --component clippy
+          src=research/omega-cipc79/inherit.rs
+          rustup run 1.81.0 rustc --edition=2021 --test -O "$src" -o tests
+          ./tests
+          rustup run 1.81.0 clippy-driver --edition=2021 -O -D warnings -A clippy::needless_range_loop -F unsafe_code -F clippy::float_arithmetic -F clippy::float_cmp -F clippy::cast_precision_loss "$src" -o inherit-player
+          xz -dc parent/seed-player.xz > seed-player
+          chmod 700 seed-player
+          mkdir expected keys
+          previous=$(cat parent/keys/0.key parent/keys/1.key parent/keys/2.key | sha256sum | cut -d' ' -f1)
+          gen=0
+          for arm in block-reverse seat-permute both; do
+            for group in 0 1 2; do
+              a=$((2*group)); b=$((a+1))
+              cat "oracle/$arm-$a.expected" "oracle/$arm-$b.expected" > "expected/g$gen-k$group.bin"
+              ./seed-player "expected/g$gen-k$group.bin" "keys/g$gen-k$group.key"
+              test "$(stat -c%s "keys/g$gen-k$group.key")" -eq 3078
+            done
+            current=$(cat "keys/g$gen-k0.key" "keys/g$gen-k1.key" "keys/g$gen-k2.key" | sha256sum | cut -d' ' -f1)
+            printf 'GEN79|generation=%s|parent=%s|child=%s\n' "$gen" "$previous" "$current" >> LINEAGE.hbp
+            previous="$current"
+            gen=$((gen+1))
+          done
+          (cd expected; sha256sum *.bin) > EXPECTED.sha256
+          for mode in frozen fresh inherit; do
+            mkdir -p "root-$mode/parent-keys" "wire-$mode"
+            cp parent/keys/*.key "root-$mode/parent-keys/"
+            cp -r keys "root-$mode/"
+            cp initial.bank LINEAGE.hbp EXPECTED.sha256 "root-$mode/"
+            cp parent/seed-player.xz "root-$mode/"
+            cp research/omega-cipc79/play.sh "root-$mode/"
+            xz -6 -c inherit-player > "root-$mode/inherit-player.xz"
+            ./inherit-player freeze "$mode" initial.bank "wire-$mode" block-reverse/wave.bin seat-permute/wave.bin both/wave.bin
+            tar --sort=name --format=ustar --mtime=@0 --owner=0 --group=0 --numeric-owner -cf - -C "wire-$mode" . | xz -6 > "root-$mode/wire.tar.xz"
+            (cd "root-$mode"; find . -type f -print0 | sort -z | xargs -0 sha256sum) > manifest
+            mv manifest "root-$mode/SHA256SUMS"
+            paid=$(find "root-$mode" -type f -printf '%s\n' | awk '{s+=$1}END{print s}')
+            printf 'INHERIT79_FREEZE|mode=%s|paid_bytes=%s|wire_bytes=%s|source_bytes=19131984|child_keys=9|parent_keys=3\n' "$mode" "$paid" "$(stat -c%s "root-$mode/wire.tar.xz")"
+          done
+      - uses: actions/upload-artifact@v4
+        with:
+          name: inherit79-frozen-root
+          path: root-frozen/
+          compression-level: 0
+      - uses: actions/upload-artifact@v4
+        with:
+          name: inherit79-fresh-root
+          path: root-fresh/
+          compression-level: 0
+      - uses: actions/upload-artifact@v4
+        with:
+          name: inherit79-inherit-root
+          path: root-inherit/
+          compression-level: 0
+  play:
+    needs: freeze
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    strategy:
+      matrix:
+        mode: [frozen,fresh,inherit]
+    env:
+      MODE: ${{ matrix.mode }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: inherit79-${{ matrix.mode }}-root
+          path: root
+      - name: Isolated playback of nine exact child keys and lineage controls
+        working-directory: root
+        run: |
+          set -euo pipefail
+          sha256sum -c SHA256SUMS
+          paid=$(find . -type f -printf '%s\n' | awk '{s+=$1}END{print s}')
+          play() { sudo unshare --net -- setpriv --reuid="$(id -u)" --regid="$(id -g)" --init-groups env -i PATH=/usr/bin:/bin HOME="$PWD" bash play.sh "$1"; }
+          play ../restored
+          test "$(find ../restored -name '*.bin' -printf '%s\n' | awk '{s+=$1}END{print s}')" -eq 19131984
+          mv initial.bank ../bank
+          if play ../missing; then exit 1; fi
+          mv ../bank initial.bank
+          cp parent-keys/0.key ../original.key
+          cp parent-keys/1.key parent-keys/0.key
+          if play ../swapped; then exit 1; fi
+          mv ../original.key parent-keys/0.key
+          sha256sum -c SHA256SUMS
+          mkdir ../result
+          printf 'INHERIT79_ACCEPT|mode=%s|status=PASS|paid_bytes=%s|wire_bytes=%s|source_bytes=19131984|exact_child_keys=9|missing_bank_rejected=1|parent_swap_rejected=1|scope=related_wave_populations\n' "$MODE" "$paid" "$(stat -c%s wire.tar.xz)" | tee ../result/ACCEPT.hbp
+      - uses: actions/upload-artifact@v4
+        with:
+          name: inherit79-${{ matrix.mode }}-accept
+          path: result/
+  compare:
+    needs: play
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: inherit79-*-accept
+          path: accepted
+      - name: Compare paid roots
+        run: |
+          set -euo pipefail
+          mkdir result
+          for mode in frozen fresh inherit; do
+            line=$(cat "accepted/inherit79-$mode-accept/ACCEPT.hbp")
+            [[ "$line" == "INHERIT79_ACCEPT|mode=$mode|status=PASS|"* ]]
+            printf '%s\n' "$line" | tee -a result/COMPARE.hbp
+            paid=$(sed -n 's/.*|paid_bytes=\([0-9]*\)|.*/\1/p' <<< "$line")
+            printf '%s %s\n' "$paid" "$mode" >> rank
+          done
+          sort -n rank | tee result/RANK.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: inherit79-comparison
+          path: result/
