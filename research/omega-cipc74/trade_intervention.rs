@@ -67,7 +67,9 @@ fn main() -> io::Result<()> {
             if trade==max {break;}
         }
         // Permute the same 30 identities within each complete rotation, preserving full-rotation exposure counts.
-        let seat_id=if permute {(7*(trade%30)+(trade/30)%30)%30}else{trade%30};
+        let rotation=trade/30;
+        let used_seats=(max-rotation*30).min(30);
+        let seat_id=if !permute{trade%30}else if used_seats==30{(7*(trade%30)+rotation%30)%30}else{used_seats-1-trade%30};
         let seat = &mut seats[seat_id];
         let mut net = [0i64; 6];
         let sweep = trade / blocks;
