@@ -38,7 +38,7 @@ jobs:
               ('mkdir "$work/wire"', 'mkdir "$work/wire" "$work/keys"'),
               ('"$work/seed" "$dest" "$work/key"\n    cmp "$work/key" "keys/g$gen-k$group.key"', '"$work/seed" "$dest" "$work/keys/g$gen-k$group.key"'),
               ('cat "keys/g$gen-k0.key" "keys/g$gen-k1.key" "keys/g$gen-k2.key"', 'cat "$work/keys/g$gen-k0.key" "$work/keys/g$gen-k1.key" "$work/keys/g$gen-k2.key"'),
-              ('cmp "$work/lineage" LINEAGE.hbp', 'cmp "$work/lineage" LINEAGE.hbp\nchildren="$PWD/CHILDREN.sha256"\n(cd "$work/keys"; sha256sum -c "$children")'),
+              ('cmp "$work/lineage" LINEAGE.hbp', 'cmp "$work/lineage" LINEAGE.hbp\nchildren="$PWD/CHILDREN.sha256"\n(cd "$work/keys"; sha256sum --strict -c "$children")'),
           ]
           for old,new in edits:
               assert s.count(old)==1,old
@@ -83,10 +83,13 @@ jobs:
           cp CHILDREN.sha256 ../original-children
           sed -i '1s/^[0-9a-f]/z/' CHILDREN.sha256
           if play ../bad-commitment; then exit 1; fi
+          cp ../original-children CHILDREN.sha256
+          python3 -c 'from pathlib import Path; p=Path("CHILDREN.sha256"); s=p.read_text(); p.write_text(("1" if s[0]=="0" else "0")+s[1:])'
+          if play ../wrong-digest; then exit 1; fi
           mv ../original-children CHILDREN.sha256
-          sha256sum -c SHA256SUMS
+          sha256sum --strict -c SHA256SUMS
           mkdir ../result
-          printf 'BODY_AUDIT_ACCEPT|status=PASS|source_bytes=19131984|original_paid=7116993|candidate_paid=%s|saved=%s|wire_bytes=%s|raw_child_keys_retained=0|missing_wire_rejected=1|missing_bank_rejected=1|bad_commitment_rejected=1|standalone_key=NOT_ESTABLISHED\n' "$paid" "$((7116993-paid))" "$(stat -c%s wire.tar.xz)" | tee ../result/ACCEPT.hbp
+          printf 'BODY_AUDIT_ACCEPT|status=PASS|source_bytes=19131984|original_paid=7116993|candidate_paid=%s|saved=%s|wire_bytes=%s|raw_child_keys_retained=0|missing_wire_rejected=1|missing_bank_rejected=1|bad_commitment_rejected=1|wrong_digest_rejected=1|standalone_key=NOT_ESTABLISHED\n' "$paid" "$((7116993-paid))" "$(stat -c%s wire.tar.xz)" | tee ../result/ACCEPT.hbp
       - uses: actions/upload-artifact@v4
         with:
           name: seat-body-audit-acceptance
