@@ -1,0 +1,102 @@
+name: CIPC81 complete paid payload requant
+on:
+  push:
+    branches: [research/cipc68-glyph-floors-20261207]
+    paths: ['.github/workflows/cipc81-payload.yml','research/omega-cipc81/**']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  freeze:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        scope: [wave-system, full-enwik9]
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      SCOPE: ${{ matrix.scope }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Authenticate complete accepted startup packages
+        run: |
+          set -euo pipefail
+          mkdir source
+          if [[ "$SCOPE" == wave-system ]]; then
+            gh run download 47958590377 -n integrate78-shadow-root -D source/shadow
+            gh run download 47958590377 -n integrate78-shadow-accept -D shadow-accept
+            grep -Fx 'INTEGRATE78_ACCEPT|mode=shadow|status=PASS|keys=9234|source_bytes=6377328|paid_bytes=3866267|bank_bytes=2288068|exact_groups=3|missing_bank_rejected=1|swapped_key_rejected=1|standalone_seed=0' shadow-accept/ACCEPT.hbp
+            gh run download 48026151566 -n inherit79-frozen-root -D source/inherit
+            gh run download 48026151566 -n inherit79-frozen-accept -D inherit-accept
+            grep -Fx 'INHERIT79_ACCEPT|mode=frozen|status=PASS|paid_bytes=7116993|wire_bytes=6227072|source_bytes=19131984|exact_child_keys=9|missing_bank_rejected=1|parent_swap_rejected=1|scope=related_wave_populations' inherit-accept/ACCEPT.hbp
+            gh run download 48033644583 -n glyph80-paid-root -D source/glyph
+            gh run download 48033644583 -n glyph80-acceptance -D glyph-accept
+            grep -Fx 'GLYPH80_ACCEPT|keys=9|bytes=27702|passes=270|vantage_votes=8100|missing_bank_rejected=1|status=PASS|scope=first_floor_deterministic_scorers|trained_gnn_fnn=NOT_RUN' glyph-accept/ACCEPT.hbp
+            for part in shadow inherit glyph; do (cd "source/$part"; sha256sum -c SHA256SUMS); done
+          else
+            gh run download 47946683343 -n transfer-root-omega -D source/wiki
+            gh run download 47946683343 -n transfer-verified-omega -D wiki-accept
+            grep -Fx 'PASS|arm=omega|source_bytes=1000000000|paid_bytes=170640013|bpc_numerator=1365120104|bpc_denominator=1000000000|baseline_bytes=170647184|delta_bytes=-7171|sha256=159b85351e5f76e60cbe32e04c677847a9ecba3adc79addab6f4c6c7aa3744bc' wiki-accept/RESULT.hbp
+            (cd source/wiki; sha256sum -c SHA256SUMS)
+          fi
+      - name: Build unchanged original native room codec
+        run: |
+          set -euo pipefail
+          test "$(git hash-object rust/src/main.rs)" = c836e8f0fc478d641c9fee00f38b5be6d5ba20c4
+          test "$(git hash-object master-key/masterkey.xz)" = 73d96d0c26fdc64eec442be15eb9c1598a63fd62
+          rustup toolchain install 1.81.0 --profile minimal --component clippy
+          rustup run 1.81.0 clippy-driver --edition=2021 -O -F unsafe_code -F clippy::float_arithmetic -F clippy::float_cmp -F clippy::cast_precision_loss rust/src/main.rs -o codec
+      - name: Freeze entire original payload and required machinery
+        run: |
+          set -euo pipefail
+          bash research/omega-cipc81/requant.sh source codec master-key/masterkey.xz root
+          # Never publish a descriptor as a replacement for the actual rooms.
+          test -s root/rooms.bin
+          test -s root/model.xz
+          test -s root/codec.xz
+      - uses: actions/upload-artifact@v4
+        with:
+          name: quant81-${{ matrix.scope }}-root
+          path: root/
+          compression-level: 0
+  play:
+    needs: freeze
+    if: always() && !cancelled()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 350
+    strategy:
+      fail-fast: false
+      matrix:
+        scope: [wave-system, full-enwik9]
+    env:
+      SCOPE: ${{ matrix.scope }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: quant81-${{ matrix.scope }}-root
+          path: root
+      - name: Independent reconstruction of entire nested payload
+        working-directory: root
+        run: |
+          set -euo pipefail
+          sha256sum -c SHA256SUMS
+          paid=$(find . -type f -printf '%s\n' | awk '{s+=$1}END{print s}')
+          # Descriptor-only negative control is checked before expensive inner PLAY.
+          mv rooms.bin ../held.rooms
+          if bash play.sh ../negative; then exit 1; fi
+          mv ../held.rooms rooms.bin
+          sudo unshare --net -- setpriv --reuid="$(id -u)" --regid="$(id -g)" --init-groups env -i PATH=/usr/bin:/bin HOME="$PWD" bash play.sh ../restored
+          mkdir ../result
+          printf 'QUANT81_ACCEPT|scope=%s|paid_bytes=%s|rooms=%s|levels=%s|descriptor_bytes=3200|descriptor_only_rejected=1|status=PASS|standalone_3k=0\n' "$SCOPE" "$paid" "$(( $(stat -c%s rooms.bin)/3200 ))" "$(wc -l < CHAIN.hbp)" | tee ../result/ACCEPT.hbp
+          if [[ "$SCOPE" == full-enwik9 ]]; then
+            printf 'QUANT81_FULL|bpc_numerator=%s|bpc_denominator=1000000000|baseline_bytes=170640013|delta_bytes=%s\n' "$((paid*8))" "$((paid-170640013))" | tee -a ../result/ACCEPT.hbp
+          fi
+      - uses: actions/upload-artifact@v4
+        with:
+          name: quant81-${{ matrix.scope }}-accept
+          path: result/
