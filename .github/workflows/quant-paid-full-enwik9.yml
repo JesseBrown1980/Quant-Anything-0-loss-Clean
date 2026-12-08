@@ -1,0 +1,30 @@
+name: Full enwik9 joined Quant baseline
+on:
+  push:
+    branches: [research/quant-paid-full-enwik9]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  full:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup toolchain install 1.81.0 --profile minimal --component clippy
+      - name: Compile original engine
+        run: rustc +1.81.0 --edition=2021 -O research/joined-quant/main.rs -o joined
+      - name: Fetch full corpus
+        run: |
+          curl --fail --location --retry 3 https://mattmahoney.net/dc/enwik9.zip -o enwik9.zip
+          unzip enwik9.zip
+          test "$(wc -c < enwik9)" = 1000000000
+          sha256sum enwik9 > source.sha256
+      - name: FREEZE
+        run: ./joined encode < enwik9 > frozen.bin
+      - name: PLAY and verify
+        run: |
+          ./joined decode < frozen.bin > restored
+          cmp enwik9 restored
+          sha256sum enwik9 restored
+          python3 -c 'import os; n=os.path.getsize("frozen.bin"); d=os.path.getsize("joined"); print("archive_bytes",n,"decoder_bytes",d,"paid_bytes",n+d,"bpc",(n+d)*8/1000000000)'
