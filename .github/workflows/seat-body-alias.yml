@@ -1,0 +1,92 @@
+name: Cross-seat zero-executable inherited alias admission
+on:
+  push:
+    branches: [research/seat-body-dependency-audit-20261208]
+    paths: ['.github/workflows/seat-body-alias.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  freeze:
+    runs-on: ubuntu-24.04
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - name: Authenticate accepted roots and exact relation evidence
+        run: |
+          set -euo pipefail
+          gh run download 48035028465 -n seat-body-audit-root -D root
+          gh run download 48035028465 -n seat-body-audit-acceptance -D accepted
+          gh run download 48035376830 -n body-rel-acceptance -D relation
+          gh run download 48035376830 -n body-rel-measurements -D measurements
+          grep -Fx 'BODY_AUDIT_ACCEPT|status=PASS|source_bytes=19131984|original_paid=7116993|candidate_paid=7089402|saved=27591|wire_bytes=6227072|raw_child_keys_retained=0|missing_wire_rejected=1|missing_bank_rejected=1|bad_commitment_rejected=1|wrong_digest_rejected=1|standalone_key=NOT_ESTABLISHED' accepted/ACCEPT.hbp
+          grep -F 'BODY_REL_ACCEPT|status=PASS|source_bytes=19131984|baseline_paid=7089402|candidate_paid=7123942|net_saved=-34540|economics=REJECT' relation/ACCEPT.hbp
+          grep -F 'BODY_REL|stream=14|mode=1|reference=2|' measurements/RELATIONS.hbp
+          grep -F 'BODY_REL|stream=15|mode=1|reference=3|' measurements/RELATIONS.hbp
+          (cd root; sha256sum --strict -c SHA256SUMS)
+      - name: Freeze only independent streams and existing recovery rules
+        run: |
+          set -euo pipefail
+          mkdir original
+          tar -xJf root/wire.tar.xz -C original
+          cmp original/g0-c2.wire original/g2-c2.wire
+          cmp original/g0-c3.wire original/g2-c3.wire
+          (cd original; sha256sum *.wire) > expected-wire.sha256
+          rm original/g2-c2.wire original/g2-c3.wire
+          tar --sort=name --format=ustar --mtime=@0 --owner=0 --group=0 --numeric-owner -cf - -C original . | xz -6 > root/independent.tar.xz
+          rm root/wire.tar.xz
+          python3 - <<'PY'
+          from pathlib import Path
+          p=Path("root/play.sh")
+          s=p.read_text()
+          old='xz -dc wire.tar.xz | tar -xf - -C "$work/wire"'
+          new='\n'.join(['xz -dc independent.tar.xz | tar -xf - -C "$work/wire"','test ! -e "$work/wire/g2-c2.wire" && test ! -e "$work/wire/g2-c3.wire"','for c in 2 3; do ln "$work/wire/g0-c$c.wire" "$work/wire/g2-c$c.wire"; done'])
+          assert s.count(old)==1
+          p.write_text(s.replace(old,new))
+          PY
+          ln original/g0-c2.wire original/g2-c2.wire
+          ln original/g0-c3.wire original/g2-c3.wire
+          (cd original; sha256sum --strict -c ../expected-wire.sha256)
+          rm -r original
+          rm root/SHA256SUMS
+          (cd root; find . -type f -print0 | sort -z | xargs -0 sha256sum) > manifest
+          mv manifest root/SHA256SUMS
+          paid=$(find root -type f -printf '%s\n' | awk '{s+=$1}END{print s}')
+          printf 'ALIAS_FREEZE|baseline=7089402|candidate=%s|saved=%s|body=%s|independent_streams=16|derived_streams=2|extra_executable=0\n' "$paid" "$((7089402-paid))" "$(stat -c%s root/independent.tar.xz)"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: body-alias-root
+          path: root/
+          compression-level: 0
+  play:
+    needs: freeze
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: body-alias-root
+          path: root
+      - name: Independent offline PLAY and admission
+        working-directory: root
+        run: |
+          set -euo pipefail
+          sha256sum --strict -c SHA256SUMS
+          test ! -e keys && test ! -e wire.tar.xz && test ! -e body-player.xz
+          paid=$(find . -type f -printf '%s\n' | awk '{s+=$1}END{print s}')
+          play() { sudo unshare --net -- setpriv --reuid="$(id -u)" --regid="$(id -g)" --init-groups env -i PATH=/usr/bin:/bin HOME="$PWD" bash play.sh "$1"; }
+          play ../restored
+          test "$(find ../restored -name '*.bin' -printf '%s\n' | awk '{s+=$1}END{print s}')" -eq 19131984
+          mv independent.tar.xz ../removed
+          if play ../negative; then exit 1; fi
+          mv ../removed independent.tar.xz
+          sha256sum --strict -c SHA256SUMS
+          admission=REJECT
+          if test "$paid" -lt 7089402; then admission=ADMIT; fi
+          mkdir ../result
+          printf 'ALIAS_ACCEPT|status=PASS|source_bytes=19131984|baseline=7089402|candidate=%s|saved=%s|body=%s|economics=%s|derived_streams=2|extra_executable=0|standalone_key=NOT_ESTABLISHED\n' "$paid" "$((7089402-paid))" "$(stat -c%s independent.tar.xz)" "$admission" | tee ../result/ACCEPT.hbp
+      - uses: actions/upload-artifact@v4
+        with:
+          name: body-alias-acceptance
+          path: result/
