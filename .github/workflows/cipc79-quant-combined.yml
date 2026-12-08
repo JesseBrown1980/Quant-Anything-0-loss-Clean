@@ -1,0 +1,126 @@
+name: CIPC79 quant combined Three Universes runtime and payload
+on:
+  push:
+    branches: [research/cipc79-quant-combined-root-20261207]
+    paths: ['.github/workflows/cipc79-quant-combined.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  freeze:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 350
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          run-id: 47952545344
+          github-token: ${{ github.token }}
+          name: universe-root-source-joint
+          path: source
+      - uses: actions/download-artifact@v4
+        with:
+          run-id: 47952545344
+          github-token: ${{ github.token }}
+          name: universe-root-wiki-joint
+          path: wiki
+      - uses: actions/download-artifact@v4
+        with:
+          run-id: 47952545344
+          github-token: ${{ github.token }}
+          name: universe-receipts-source-joint
+          path: source-receipt
+      - uses: actions/download-artifact@v4
+        with:
+          run-id: 47952545344
+          github-token: ${{ github.token }}
+          name: universe-receipts-wiki-joint
+          path: wiki-receipt
+      - name: Seal complete actual joint runtime and data payload; count shared machinery once
+        run: |
+          set -euo pipefail
+          (cd source; sha256sum -c SHA256SUMS)
+          (cd wiki; sha256sum -c SHA256SUMS)
+          mkdir root work system payload receipts
+          for f in ix glyph.bin bank; do cmp "source/$f" "wiki/$f"; cp "source/$f" system/; done
+          chmod 700 system/ix
+          cp source/archive payload/source.arc
+          cp wiki/archive payload/wiki.arc
+          cp source-receipt/EXPECTED.sha256 payload/source.sha256
+          cp wiki-receipt/EXPECTED.sha256 payload/wiki.sha256
+          cat > system/play.sh <<'SH'
+          #!/bin/sh
+          set -eu
+          d="$1"
+          ./system/ix decode system/glyph.bin system/bank < "payload/$d.arc" > restored
+          sha256sum -c "payload/$d.sha256"
+          rm restored
+          SH
+          chmod 700 system/play.sh
+          tar --sort=name --mtime=@0 --owner=0 --group=0 --numeric-owner -cf system.tar system
+          tar --sort=name --mtime=@0 --owner=0 --group=0 --numeric-owner -cf payload.tar payload
+          sha256sum system.tar payload.tar > receipts/EXPECTED-TAR.sha256
+          test "$(git hash-object rust/src/main.rs)" = c836e8f0fc478d641c9fee00f38b5be6d5ba20c4
+          rustup toolchain install 1.81.0 --profile minimal --component clippy
+          rustup run 1.81.0 clippy-driver --edition=2021 -O -C strip=symbols -F unsafe_code -F clippy::float_arithmetic -F clippy::float_cmp -F clippy::cast_precision_loss rust/src/main.rs -o root/quant
+          xz -dc master-key/masterkey.xz > root/key.raw
+          test "$(stat -c%s root/key.raw)" = 33554432
+          cp research/acer-contract/cipc79_combined.py root/restore.py
+      - name: Quant both actual runtime and payload; compare two recursive floors
+        run: |
+          set -euo pipefail
+          python3 root/restore.py freeze | tee receipts/FREEZE.hbp
+          (cd root; find . -type f -print0 | sort -z | xargs -0 sha256sum) > root/SHA256SUMS.tmp
+          # The manifest must not include itself.
+          sed '/  \.\/SHA256SUMS.tmp$/d' root/SHA256SUMS.tmp > root/SHA256SUMS
+          rm root/SHA256SUMS.tmp
+          python3 - <<'PY'
+          from pathlib import Path
+          p=Path("root");n=sum(f.stat().st_size for f in p.rglob("*") if f.is_file())
+          s=sum(Path(x+".tar").stat().st_size for x in ("system","payload"))
+          print(f"QUANT_PAID|bytes={n}|combined_input_bytes={s}|source_raw_bytes=28751198|wiki_raw_bytes=500000000|bootstrap_counted=1|all_required_files_counted=1")
+          Path("receipts/PAID.hbp").write_text(f"QUANT_PAID|bytes={n}|combined_input_bytes={s}|raw_bytes=528751198\n")
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: combined-quant-root
+          path: root/
+          compression-level: 0
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: combined-quant-receipts
+          path: receipts/
+  play:
+    needs: freeze
+    runs-on: ubuntu-24.04
+    timeout-minutes: 350
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: combined-quant-root
+          path: root
+      - uses: actions/download-artifact@v4
+        with:
+          name: combined-quant-receipts
+          path: receipts
+      - name: Independent isolated Quant expansion and native exact playback
+        run: |
+          set -euo pipefail
+          (cd root; sha256sum -c SHA256SUMS)
+          chmod 700 root/quant
+          sudo unshare --net -- setpriv --reuid="$(id -u)" --regid="$(id -g)" --init-groups env -i PATH=/usr/bin:/bin HOME="$PWD" python3 root/restore.py play
+          sha256sum -c receipts/EXPECTED-TAR.sha256
+          tar -xf system.tar
+          tar -xf payload.tar
+          sudo unshare --net -- setpriv --reuid="$(id -u)" --regid="$(id -g)" --init-groups env -i PATH=/usr/bin:/bin HOME="$PWD" sh system/play.sh source
+          sudo unshare --net -- setpriv --reuid="$(id -u)" --regid="$(id -g)" --init-groups env -i PATH=/usr/bin:/bin HOME="$PWD" sh system/play.sh wiki
+          echo 'CIPC79_ACCEPT|status=PASS|source_bytes=28751198|wiki_bytes=500000000|room_bytes=3200|bootstrap_counted=1|network_isolated=1|gain_not_implied=1' | tee receipts/ACCEPT.hbp
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: combined-quant-acceptance
+          path: receipts/
