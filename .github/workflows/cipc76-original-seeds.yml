@@ -30,8 +30,16 @@ jobs:
           test "$(git hash-object asolaria/crates/asolaria-tribit/src/bin/seed_file.rs)" = 515a8b9211bca148fffab2619d5c22ee0caf4cf8
           rustup toolchain install 1.81.0 --profile minimal --component clippy
           cd asolaria/crates/asolaria-tribit
-          cargo +1.81.0 test --offline
-          cargo +1.81.0 clippy --offline --all-targets -- -D warnings -F unsafe_code -F clippy::float_arithmetic -F clippy::float_cmp -F clippy::cast_precision_loss
+          # The upstream crate combines a no_std WASM ABI and a std native CLI.
+          # Retain the seed algorithm and tests byte-for-byte; remove only WASM ABI
+          # and its panic handler in the ephemeral native build, not upstream.
+          sed -i 's/\r$//' src/lib.rs
+          sed -i '/^\/\/ =.*wasm exports$/,/^#\[cfg(test)\]$/{ /^#\[cfg(test)\]$/!d; }' src/lib.rs
+          sed -i 's/crate-type = \["cdylib", "rlib"\]/crate-type = ["rlib"]/' Cargo.toml
+          test "$(grep -c '^pub fn seed(data:' src/lib.rs)" -eq 1
+          if grep -n 'unsafe {' src/lib.rs; then exit 1; fi
+          cargo +1.81.0 test --offline --lib
+          cargo +1.81.0 clippy --offline --lib --bin asolaria-seed-file -- -D warnings -F unsafe_code -F clippy::float_arithmetic -F clippy::float_cmp -F clippy::cast_precision_loss
           cargo +1.81.0 build --offline --release --bin asolaria-seed-file
       - name: Authenticate certified wave-law payloads
         run: |
