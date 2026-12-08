@@ -32,7 +32,7 @@ fn header(b:&[u8])->io::Result<usize>{
 }
 // Sign address: inward(-), present zero, outward(+). Zero is an observed
 // residual value, not an absent node. Each sign has three phase children.
-fn sign(x:i64)->usize{if x<0{0}else if x==0{1}else{2}}
+fn sign(x:i64)->usize{match x.cmp(&0){std::cmp::Ordering::Less=>0,std::cmp::Ordering::Equal=>1,std::cmp::Ordering::Greater=>2}}
 fn zig(x:i64)->u64{((x as u64)<<1)^((x>>63)as u64)}
 fn unzig(n:u64)->i64{((n>>1)as i64)^-((n&1)as i64)}
 fn pack_tags(tags:&[usize])->Vec<u8>{
