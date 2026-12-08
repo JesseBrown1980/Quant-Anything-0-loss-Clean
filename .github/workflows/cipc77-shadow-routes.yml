@@ -1,0 +1,110 @@
+name: CIPC77 signed Shadow Cat residual routing
+on:
+  push:
+    branches: [research/cipc68-glyph-floors-20261207]
+    paths: ['.github/workflows/cipc77-shadow-routes.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  freeze:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Authenticate accepted original wave packets and operator catalog
+        run: |
+          set -euo pipefail
+          gh run download 47952115017 -n law75-candidate-root -D laws
+          gh run download 47952115017 -n law75-accepted-bank -D accepted
+          grep -Fx 'LAW75_ACCEPT|scope=wave_only|populations=4|replayed=24|admitted=6|status=PASS|byte_predictor_transfer=NOT_TESTED' accepted/ACCEPT.hbp
+          cmp laws/ROOT.sha256 accepted/ROOT.sha256
+          (cd laws; sha256sum -c ROOT.sha256)
+          test "$(git hash-object research/joined-quant/omega_operator_catalog.rs)" = 1535e158b21b1c2b9ece4dce84e0e9779498ec19
+      - name: Integer native gates and ordered Shadow Cat routing
+        run: |
+          set -euo pipefail
+          rustup toolchain install 1.81.0 --profile minimal --component clippy
+          src=research/omega-cipc77/shadow_routes.rs
+          rustup run 1.81.0 rustc --edition=2021 --test -O "$src" -o tests
+          ./tests
+          rustup run 1.81.0 clippy-driver --edition=2021 -O -D warnings -A dead_code -F unsafe_code -F clippy::float_arithmetic -F clippy::float_cmp -F clippy::cast_precision_loss "$src" -o shadow-player
+          mkdir -p root oracle
+          ./shadow-player freeze laws root
+          cp laws/original-*.law oracle/
+          (cd oracle; sha256sum *.law > EXPECTED.sha256)
+          cp oracle/EXPECTED.sha256 root/
+          xz -6 -c shadow-player > root/shadow-player.xz
+          xz -6 -c laws/player > root/law-player.xz
+          # Ordered SHA commitments of 27 leaves, nine branches and three groups.
+          for g in 0 1 2; do
+            d=root/group-$g
+            for s in 0 1 2; do
+              (cd "$d"; sha256sum "leaf-$((3*s))" "leaf-$((3*s+1))" "leaf-$((3*s+2))") > "$d/branch-$s.sha256"
+            done
+            (cd "$d"; sha256sum meta branch-0.sha256 branch-1.sha256 branch-2.sha256) > "$d/GROUP.sha256"
+          done
+          (cd root; sha256sum group-0/GROUP.sha256 group-1/GROUP.sha256 group-2/GROUP.sha256) > root/OMEGA.sha256
+          (cd root; find . -type f -print0 | sort -z | xargs -0 sha256sum) > manifest
+          mv manifest root/ROOT.sha256
+          raw=$(find oracle -name '*.law' -printf '%s\n' | awk '{s+=$1}END{print s}')
+          routed=$(find root -type f \( -name 'meta' -o -name 'leaf-*' \) -printf '%s\n' | awk '{s+=$1}END{print s}')
+          paid=$(find root -type f -printf '%s\n' | awk '{s+=$1}END{print s}')
+          printf 'SHADOW77_BYTES|original_law_packets=%s|routed_payload=%s|paid_root=%s|scope=wave_only\n' "$raw" "$routed" "$paid"
+          tar --sort=name --mtime=@0 --owner=0 --group=0 --numeric-owner -cf - -C root group-0 group-1 group-2 | xz -6 > routed.tar.xz
+          tar --sort=name --mtime=@0 --owner=0 --group=0 --numeric-owner -cf - -C oracle . | xz -6 > control.tar.xz
+          printf 'SHADOW77_TAR_XZ|routed=%s|control=%s|scope=diagnostic_not_paid_root\n' "$(stat -c%s routed.tar.xz)" "$(stat -c%s control.tar.xz)"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: shadow77-paid-root
+          path: root/
+          compression-level: 0
+      - uses: actions/upload-artifact@v4
+        with:
+          name: shadow77-oracle
+          path: oracle/
+  play:
+    needs: freeze
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: shadow77-paid-root
+          path: root
+      - uses: actions/download-artifact@v4
+        with:
+          name: shadow77-oracle
+          path: oracle
+      - name: Isolated ordered replay and missing-leaf rejection
+        run: |
+          set -euo pipefail
+          (cd oracle; sha256sum -c EXPECTED.sha256)
+          cd root
+          sha256sum -c ROOT.sha256
+          sha256sum -c OMEGA.sha256
+          for g in 0 1 2; do
+            (cd "group-$g"; sha256sum -c GROUP.sha256; for s in 0 1 2; do sha256sum -c "branch-$s.sha256"; done)
+          done
+          test "$(find . -name 'leaf-*' | wc -l)" -eq 27
+          xz -dc shadow-player.xz > ../player
+          chmod 700 ../player
+          sudo unshare --net -- setpriv --reuid="$(id -u)" --regid="$(id -g)" --init-groups env -i PATH=/usr/bin:/bin HOME="$PWD" ../player play . ../restored
+          (cd ../restored; sha256sum -c ../oracle/EXPECTED.sha256)
+          for f in ../oracle/*.law; do cmp "$f" "../restored/${f##*/}"; done
+          mv group-0/leaf-0 ../removed
+          if ../player play . ../negative; then exit 1; fi
+          mv ../removed group-0/leaf-0
+          sha256sum -c ROOT.sha256
+          mkdir ../result
+          printf 'SHADOW77_ACCEPT|groups=3|shadows=9|leaves=27|exact_law_packets=6|missing_leaf_rejected=1|status=PASS|scope=wave_only|full_wiki_bpc=NOT_MEASURED\n' | tee ../result/ACCEPT.hbp
+      - uses: actions/upload-artifact@v4
+        with:
+          name: shadow77-acceptance
+          path: result/
