@@ -1,0 +1,142 @@
+name: CIPC74 wave schedule intervention
+on:
+  push:
+    branches: [research/cipc68-glyph-floors-20261207]
+    paths: ['.github/workflows/cipc74-wave-intervention.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  measure:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        intervention: [block-reverse, seat-permute, both]
+    env:
+      ARM: ${{ matrix.intervention }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          run-id: 47895493149
+          github-token: ${{ github.token }}
+          name: wolfram-curriculum
+          path: curriculum
+      - uses: actions/download-artifact@v4
+        with:
+          run-id: 47895493149
+          github-token: ${{ github.token }}
+          pattern: wolfram-seat-*
+          path: seats
+      - uses: actions/download-artifact@v4
+        with:
+          run-id: 47895493149
+          github-token: ${{ github.token }}
+          name: wolfram-collective-root
+          path: parent
+      - uses: actions/download-artifact@v4
+        with:
+          run-id: 47895493149
+          github-token: ${{ github.token }}
+          name: wolfram-collective-accept
+          path: accepted
+      - name: Authenticate accepted integer roster and curriculum
+        run: |
+          set -euo pipefail
+          (cd curriculum; sha256sum -c ROOT.sha256)
+          (cd parent; sha256sum -c ../accepted/ROOT.sha256)
+          grep -Fx 'WOLFRAM_COLLECTIVE_ACCEPT|status=PASS|native_contributors=30|legacy_float_hold=1|heldout=1|teacher_free=1|network_isolated=1|json=0' accepted/ACCEPT.hbp
+          python3 - <<'PY'
+          import hashlib,json,pathlib
+          P=pathlib.Path
+          rows=json.loads(P('curriculum/ROSTER.json').read_text())
+          assert len(rows)==31
+          for r in rows:
+              d=P('seats')/('wolfram-seat-'+r['name'])
+              assert (d/'ORIGINAL.sha256').read_text().strip()==r['sha']
+              if r['name']=='cm3t':
+                  assert not (d/'prior').exists()
+                  assert 'status=HOLD' in (d/'TEACH.hbp').read_text()
+                  continue
+              assert 'status=PASS' in (d/'TEACH.hbp').read_text()
+              for line in (d/'ROOT.sha256').read_text().splitlines():
+                  h,p=line.split(None,1)
+                  assert hashlib.sha256((d/p).read_bytes()).hexdigest()==h
+          assert sum(1 for p in P('seats').glob('*/prior'))==30
+          PY
+      - name: Native integer intervention and frozen-law gates
+        run: |
+          set -euo pipefail
+          rustup toolchain install 1.81.0 --profile minimal --component clippy
+          for f in trade_intervention wave_transfer; do
+            src=research/omega-cipc74/$f.rs
+            rustup run 1.81.0 rustc --edition=2021 --test -O "$src" -o "$f-test"
+            "./$f-test"
+            rustup run 1.81.0 clippy-driver --edition=2021 -O -D warnings -F unsafe_code -F clippy::float_arithmetic -F clippy::float_cmp -F clippy::cast_precision_loss "$src" -o "$f"
+          done
+      - name: Repeat 531441 trades with altered schedule and matched control
+        run: |
+          set -euo pipefail
+          mkdir receipts
+          /usr/bin/time -v -o receipts/TRAIN.time ./trade_intervention curriculum/train.bin parent/prior seats checkpoints "$ARM" | tee receipts/TRADE.hbp
+          mkdir roots
+          ./wave_transfer fit checkpoints/wave.bin roots | tee receipts/TRANSFER.hbp
+          sha256sum checkpoints/* > receipts/CHECKPOINTS.sha256
+          cp wave_transfer roots/player
+          for f in roots/*.expected; do sha256sum "$f"; done | sed 's|roots/||' > receipts/EXPECTED.sha256
+          mv roots/*.expected receipts/
+          (cd roots; sha256sum *.law player) > receipts/ROOT.sha256
+      - uses: actions/upload-artifact@v4
+        with:
+          name: intervention-root-${{ matrix.intervention }}
+          path: roots/
+          compression-level: 0
+      - uses: actions/upload-artifact@v4
+        with:
+          name: intervention-receipts-${{ matrix.intervention }}
+          path: receipts/
+      - uses: actions/upload-artifact@v4
+        with:
+          name: intervention-traces-${{ matrix.intervention }}
+          path: checkpoints/
+          compression-level: 0
+  verify:
+    needs: measure
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        intervention: [block-reverse, seat-permute, both]
+    env:
+      ARM: ${{ matrix.intervention }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: intervention-root-${{ matrix.intervention }}
+          path: roots
+      - uses: actions/download-artifact@v4
+        with:
+          name: intervention-receipts-${{ matrix.intervention }}
+          path: receipts
+      - name: Independently replay all six held-out wave channels
+        run: |
+          set -euo pipefail
+          cd roots
+          sha256sum -c ../receipts/ROOT.sha256
+          chmod 700 player
+          for f in *.law; do
+            name=${f%.law}
+            sudo unshare --net -- setpriv --reuid="$(id -u)" --regid="$(id -g)" --init-groups env -i PATH=/usr/bin:/bin HOME="$PWD" ./player play "$f" "$name.expected"
+            cmp "$name.expected" "../receipts/$name.expected"
+          done
+          sha256sum -c ../receipts/EXPECTED.sha256
+          printf 'CIPC74_ACCEPT|arm=%s|trades=531441|channels=6|status=PASS|replay=1|frozen_transfer_metrics_in_receipt=1\n' "$ARM" | tee ../receipts/ACCEPT.hbp
+      - uses: actions/upload-artifact@v4
+        with:
+          name: intervention-accept-${{ matrix.intervention }}
+          path: receipts/
