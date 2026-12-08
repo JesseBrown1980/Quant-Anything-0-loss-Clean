@@ -1,0 +1,111 @@
+name: CIPC75 frozen collective wave law bank
+on:
+  push:
+    branches: [research/cipc68-glyph-floors-20261207]
+    paths: ['.github/workflows/cipc75-law-bank.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  audit:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 55
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Wait for independently accepted intervention traces
+        run: |
+          set -euo pipefail
+          for i in {1..90}; do
+            state=$(gh api "repos/$GH_REPO/actions/runs/47950509408" --jq '.status')
+            if [[ "$state" == completed ]]; then
+              test "$(gh api "repos/$GH_REPO/actions/runs/47950509408" --jq '.conclusion')" = success
+              exit 0
+            fi
+            sleep 30
+          done
+          echo 'HOLD: intervention verification did not finish within bounded dependency gate'
+          exit 1
+      - name: Authenticate all four measured populations
+        run: |
+          set -euo pipefail
+          gh run download 47944433612 -n wave-training-traces -D original
+          gh run download 47944433612 -n wave-acceptance -D original-accept
+          grep -Fx 'CIPC71_ACCEPT|status=PASS|trades=531441|channels=6|isolated_residual_replay=1|autonomous_function_discovery_not_implied=1' original-accept/ACCEPT.hbp
+          sed 's| checkpoints/| original/|' original-accept/TRACE.sha256 | sha256sum -c -
+          grep -F 'channel=0|lag=2|slope_q10=985|offset_q10=66995|' original-accept/WAVE_LAW.hbp
+          grep -F 'channel=1|lag=2|slope_q10=941|offset_q10=2254420135|' original-accept/WAVE_LAW.hbp
+          grep -F 'channel=2|lag=2|slope_q10=987|offset_q10=113611|' original-accept/WAVE_LAW.hbp
+          grep -F 'channel=3|lag=2|slope_q10=931|offset_q10=2303802863|' original-accept/WAVE_LAW.hbp
+          grep -F 'channel=4|lag=2|slope_q10=1005|offset_q10=-109705|' original-accept/WAVE_LAW.hbp
+          grep -F 'channel=5|lag=2|slope_q10=977|offset_q10=583512459|' original-accept/WAVE_LAW.hbp
+          for arm in block-reverse seat-permute both; do
+            gh run download 47950509408 -n "intervention-traces-$arm" -D "$arm"
+            gh run download 47950509408 -n "intervention-accept-$arm" -D "$arm-accept"
+            grep -Fx "CIPC74_ACCEPT|arm=$arm|trades=531441|channels=6|status=PASS|replay=1|frozen_transfer_metrics_in_receipt=1" "$arm-accept/ACCEPT.hbp"
+            sed "s| checkpoints/| $arm/|" "$arm-accept/CHECKPOINTS.sha256" | sha256sum -c -
+          done
+      - name: Audit frozen coefficients against all controls with integer-only native player
+        run: |
+          set -euo pipefail
+          rustup toolchain install 1.81.0 --profile minimal --component clippy
+          src=research/omega-cipc75/law_bank.rs
+          rustup run 1.81.0 rustc --edition=2021 --test -O "$src" -o tests
+          ./tests
+          rustup run 1.81.0 clippy-driver --edition=2021 -O -D warnings -F unsafe_code -F clippy::float_arithmetic -F clippy::float_cmp -F clippy::cast_precision_loss "$src" -o law-player
+          mkdir root oracle
+          ./law-player audit root original/wave.bin block-reverse/wave.bin seat-permute/wave.bin both/wave.bin
+          mv root/*.expected oracle/
+          (cd oracle; sha256sum * > EXPECTED.sha256)
+          cp law-player root/player
+          sha256sum original/wave.bin block-reverse/wave.bin seat-permute/wave.bin both/wave.bin > root/TRACE.sha256
+          (cd root; sha256sum * > ROOT.sha256)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: law75-candidate-root
+          path: root/
+          compression-level: 0
+      - uses: actions/upload-artifact@v4
+        with:
+          name: law75-oracle
+          path: oracle/
+  play:
+    needs: audit
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: law75-candidate-root
+          path: root
+      - uses: actions/download-artifact@v4
+        with:
+          name: law75-oracle
+          path: oracle
+      - name: Independent replay of all 24 fixed-law payloads
+        run: |
+          set -euo pipefail
+          (cd oracle; sha256sum -c EXPECTED.sha256)
+          cd root
+          sha256sum -c ROOT.sha256
+          chmod 700 player
+          test "$(find . -maxdepth 1 -name '*.law' | wc -l)" -eq 24
+          for f in *.law; do
+            name=${f%.law}
+            sudo unshare --net -- setpriv --reuid="$(id -u)" --regid="$(id -g)" --init-groups env -i PATH=/usr/bin:/bin HOME="$PWD" ./player play "$f" "$name.restored"
+            cmp "$name.restored" "../oracle/$name.expected"
+            rm "$name.restored"
+          done
+          mkdir ../accepted
+          cp BANK.hbp METRICS.hbp TRACE.sha256 ROOT.sha256 ../accepted/
+          count=$(grep -c '^CHANNEL|' BANK.hbp || true)
+          printf 'LAW75_ACCEPT|scope=wave_only|populations=4|replayed=24|admitted=%s|status=PASS|byte_predictor_transfer=NOT_TESTED\n' "$count" | tee ../accepted/ACCEPT.hbp
+      - uses: actions/upload-artifact@v4
+        with:
+          name: law75-accepted-bank
+          path: accepted/
