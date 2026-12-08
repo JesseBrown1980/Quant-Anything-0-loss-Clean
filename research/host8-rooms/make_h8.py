@@ -76,6 +76,16 @@ changes = [
 for old, new in changes:
     assert src.count(old) == 1, old
     src = src.replace(old, new)
+# Experiment overrides: H8_SET="NAME=VALUE,..." rewrites `const NAME: T = ...;` in the room code;
+# H8_TBITS rewrites the engine table size (scaled-pressure tests only).
+import os, re
+for kv in filter(None, os.environ.get("H8_SET", "").split(",")):
+    k, v = kv.split("=", 1)
+    rooms, n = re.subn(r"^const %s: ([^=]+) = [^;]+;" % re.escape(k), lambda mm: "const %s: %s = %s;" % (k, mm.group(1).strip(), v), rooms, flags=re.M)
+    assert n == 1, k
+if os.environ.get("H8_TBITS"):
+    src, n = re.subn(r"^const TBITS: u32 = \d+;", "const TBITS: u32 = %s;" % os.environ["H8_TBITS"], src, flags=re.M)
+    assert n == 1
 out = "work/crown-disk-h8deep.rs" if DEEP else "work/crown-disk-h8.rs"
 Path(out).write_text(src + "\n" + rooms)
 print("HOST8_SOURCE|replacements=%d|bytes=%d" % (len(changes), len(src) + 1 + len(rooms)))

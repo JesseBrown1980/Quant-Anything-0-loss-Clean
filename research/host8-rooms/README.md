@@ -81,8 +81,57 @@ rooms freed, 102,902,846 kept. Encode 854 s, decode 857 s, peak RSS 2.56 GB on o
 For reference, the CIPC72 arm C glyph prefilter on the same sample was +21.4% (22,258,184 B) and `xz -9` is
 22,842,724 B.
 
+## Full enwik9 result: regression (run 48061913278)
+
+`.github/workflows/host8-rooms-full-enwik9.yml`, pinned Rust 1.81, network-isolated PLAY, every root byte counted.
+Both arms restored enwik9 exactly (SHA-256 159b8535...44bc).
+
+| Full enwik9 | Paid bytes | BPC |
+|---|---:|---:|
+| Crown baseline (0-loss-testbed run 47604677831) | 170,647,184 | 1.365177 |
+| `cold` (unchanged engine) | 170,648,242 | 1.365186 |
+| `host8` (`omega70h8deep` as above) | 172,226,451 | 1.377812 |
+| host8 - cold | +1,578,209 (+0.92%) | |
+
+Engine output per 100 MiB (STREAM_CHECKPOINT lines in the FREEZE logs):
+```
+ MiB in    cold seg   host8 seg  seg diff   seg %   cum diff
+    100  21,005,899  20,978,144   -27,755  -0.13%    -27,755
+    200  20,373,605  20,537,789  +164,184  +0.81%   +136,429
+    300  19,649,191  19,840,324  +191,133  +0.97%   +327,562
+    400  19,359,478  19,560,160  +200,682  +1.04%   +528,244
+    500  11,219,835  11,179,986   -39,849  -0.36%   +488,395
+    600  12,235,778  12,401,679  +165,901  +1.36%   +654,296
+    700  19,439,896  19,719,998  +280,102  +1.44%   +934,398
+    800  18,725,930  18,971,366  +245,436  +1.31% +1,179,834
+    900  17,745,521  17,996,326  +250,805  +1.41% +1,430,639
+    953  10,143,092  10,287,934  +144,842  +1.43% +1,575,481
+```
+The small-sample gains did not transfer. Room meter at 1 GB: live 22.3M of 33.5M rooms (the two-thirds rule holds the
+store at 2/3), 5.64 B rooms opened, 3.33 B emptied by collection. Each room is swept every 512,000 bytes, while the
+store only turns over every ~6 MB, so collection, not space, decides what is forgotten: a context must recur three
+times within about half a megabyte to survive.
+
+## Scaled-pressure local test (2026-12-08)
+
+31,250,000 bytes of the export-0.10 sample with engine tables 2^21 and rooms 2^20 (both 32x smaller: same bytes per
+table slot and per room as full enwik9). `H8_SET` / `H8_TBITS` overrides in `make_h8.py`.
+
+| Variant | Wire bytes | vs control |
+|---|---:|---:|
+| control | 6,507,944 | |
+| Host 8 as pushed, collection rhythm scaled 32x (store held at 66.5%, as at 1 GB) | 6,493,632 | -0.22% |
+| collection only ages counts, full buckets evict (`H8_GC_MODE=2`, `H8_EVICT_ANY=true`) | 6,497,036 | -0.17% |
+| Host 8 as pushed, collection rhythm not scaled (16x gentler than at 1 GB) | 6,414,247 | -1.44% |
+
+The collection rhythm is the biggest lever, but this test does not reproduce the outright 1 GB loss (and the 1 GB run
+gained only -0.13% even on its first 100 MiB), so fixes are screened on the real corpus:
+`.github/workflows/host8-screen-full-enwik9.yml` (encode only, one runner per variant: cold, gc16, gc4, age16, nogc,
+big, big-gc16, deep5-gc16, inherit-gc16). New switches in `host8_rooms.rs` (defaults reproduce the pushed engine
+byte for byte): `H8_GC_DIV`, `H8_GC_MODE`, `H8_FULL_NUM/DEN`, `H8_EVICT_ANY`, `H8_INHERIT`.
+
 ## Full enwik9
 
 `.github/workflows/host8-rooms-full-enwik9.yml` runs `cold` and `host8` with the pinned Rust 1.81 build, the
 authenticated enwik9 download, network-isolated PLAY, and every root file counted (wire, packed player, play.sh,
-SHA256SUMS), against the 170,647,184-byte cold Crown baseline. Not yet run.
+SHA256SUMS), against the 170,647,184-byte cold Crown baseline.

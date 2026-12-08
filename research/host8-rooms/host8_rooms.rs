@@ -11,9 +11,21 @@ const H8_ROOMS: usize = 1 << H8_BITS; // physical room slots (stubs until used)
 const H8_BUCKET: usize = 4;
 const H8_NODES: usize = 16; // one nibble of the next byte: binary tree nodes 1..15
 const H8_GC_EVERY: usize = 2000; // bytes between garbage-collection passes
-const H8_GC_SLICE: usize = H8_ROOMS / 256; // rooms swept per pass (whole store every 512,000 bytes)
+const H8_GC_DIV: usize = 256; // passes per full sweep of the store (256 -> whole store every 512,000 bytes)
+const H8_GC_SLICE: usize = H8_ROOMS / H8_GC_DIV; // rooms swept per pass
 const H8_KEEP: u16 = 3; // rooms seen at least this often survive a pass
-// Two-thirds rule: a pass only collects when more than two thirds of the store is occupied.
+// GC mode 1 (Book): when the store is more than H8_FULL_NUM/H8_FULL_DEN occupied (two-thirds rule), a pass
+// empties rooms seen fewer than H8_KEEP times and halves the count of the rest.
+// GC mode 2 (age): a pass never empties rooms; it only halves counts, and a full bucket gives its least-seen
+// room to the new context. GC mode 0: no passes.
+const H8_GC_MODE: u8 = 1;
+const H8_FULL_NUM: usize = 2;
+const H8_FULL_DEN: usize = 3;
+// When every room in a bucket has been seen at least H8_KEEP times: false = refuse the new context (Book),
+// true = evict the least-seen room anyway.
+const H8_EVICT_ANY: bool = false;
+// Reopening an evicted room: false = blank odds, true = keep the previous odds and counts as a prior.
+const H8_INHERIT: bool = false;
 const H8_LANES: usize = 2; // lane 0: last 12 bytes; lane 1: last three words
 const H8_ORDER: usize = 12;
 // Each lane feeds two mixer inputs: one for nodes seen at least H8_KEEP times, one for younger nodes.
@@ -68,9 +80,11 @@ impl Host8Rooms {
     fn open(&mut self, s: usize, tag: u32) -> usize {
         self.tag[s] = tag;
         self.seen[s] = 1;
-        for i in s * H8_NODES..(s + 1) * H8_NODES {
-            self.p[i] = 32768;
-            self.n[i] = 0;
+        if !H8_INHERIT {
+            for i in s * H8_NODES..(s + 1) * H8_NODES {
+                self.p[i] = 32768;
+                self.n[i] = 0;
+            }
         }
         self.allocs += 1;
         s
@@ -94,7 +108,7 @@ impl Host8Rooms {
                 if empty == H8_NONE {
                     empty = s;
                 }
-            } else if self.seen[s] < H8_KEEP && (weakest == H8_NONE || self.seen[s] < self.seen[weakest]) {
+            } else if (H8_EVICT_ANY || self.seen[s] < H8_KEEP) && (weakest == H8_NONE || self.seen[s] < self.seen[weakest]) {
                 weakest = s;
             }
         }
@@ -139,7 +153,7 @@ impl Host8Rooms {
             return;
         }
         self.gc_bytes = 0;
-        if self.live * 3 <= H8_ROOMS * 2 {
+        if H8_GC_MODE == 0 || (H8_GC_MODE == 1 && self.live * H8_FULL_DEN <= H8_ROOMS * H8_FULL_NUM) {
             return;
         }
         self.passes += 1;
@@ -147,7 +161,7 @@ impl Host8Rooms {
             if self.tag[s] == 0 {
                 continue;
             }
-            if self.seen[s] < H8_KEEP {
+            if H8_GC_MODE == 1 && self.seen[s] < H8_KEEP {
                 self.tag[s] = 0;
                 self.seen[s] = 0;
                 self.live -= 1;
@@ -166,7 +180,7 @@ impl Drop for Host8Rooms {
         let live = self.tag.iter().filter(|&&t| t != 0).count();
         assert_eq!(live, self.live);
         println!(
-            "HOST8_ROOMS|rooms={H8_ROOMS}|live={live}|hits={}|opened={}|evicted={}|refused={}|gc_passes={}|gc_freed={}|gc_kept={}|gc_every={H8_GC_EVERY}|keep={H8_KEEP}|lanes={H8_LANES}|deep={H8_DEEP}|order={H8_ORDER}",
+            "HOST8_ROOMS|rooms={H8_ROOMS}|live={live}|hits={}|opened={}|evicted={}|refused={}|gc_passes={}|gc_freed={}|gc_kept={}|gc_every={H8_GC_EVERY}|gc_mode={H8_GC_MODE}|gc_div={H8_GC_DIV}|full={H8_FULL_NUM}/{H8_FULL_DEN}|evict_any={H8_EVICT_ANY}|inherit={H8_INHERIT}|keep={H8_KEEP}|lanes={H8_LANES}|deep={H8_DEEP}|order={H8_ORDER}",
             self.hits, self.allocs, self.evicted, self.refused, self.passes, self.freed, self.kept
         );
     }

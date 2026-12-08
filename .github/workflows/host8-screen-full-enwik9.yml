@@ -1,0 +1,77 @@
+name: Host 8 fix screening on full enwik9
+# Screening only: FREEZE (encode) of full enwik9 per variant, no PLAY. Winners get the full acceptance run
+# (host8-rooms-full-enwik9.yml, isolated PLAY). Run 48061913278: cold 170,648,242 paid B, Host 8 as first pushed
+# 172,226,451 (+0.92%). Scaled-pressure local test (31.25 MB, tables 2^21, rooms 2^20): collection rhythm is the
+# main lever (scaled 1 GB rhythm -0.22%, 16x gentler -1.44% vs control), but it did not reproduce the 1 GB loss,
+# so variants are screened on the real corpus. Variant settings are research/host8-rooms/host8_rooms.rs constants.
+on:
+  push:
+    branches: [research/host8-rooms-20261208]
+    paths: ['.github/workflows/host8-screen-full-enwik9.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  screen:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 350
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {arm: cold, deep: '9', store: '25', set: ''}
+          - {arm: gc16, deep: '9', store: '25', set: 'H8_GC_DIV=8192'}
+          - {arm: gc4, deep: '9', store: '25', set: 'H8_GC_DIV=2048'}
+          - {arm: age16, deep: '9', store: '25', set: 'H8_GC_MODE=2,H8_EVICT_ANY=true,H8_GC_DIV=8192'}
+          - {arm: nogc, deep: '9', store: '25', set: 'H8_GC_MODE=0,H8_EVICT_ANY=true'}
+          - {arm: big, deep: '9', store: '26', set: ''}
+          - {arm: big-gc16, deep: '9', store: '26', set: 'H8_GC_DIV=8192'}
+          - {arm: deep5-gc16, deep: '5', store: '25', set: 'H8_GC_DIV=8192'}
+          - {arm: inherit-gc16, deep: '9', store: '25', set: 'H8_GC_DIV=8192,H8_INHERIT=true'}
+    env:
+      ARM: ${{ matrix.arm }}
+      H8_DEEP_ORDERS: ${{ matrix.deep }}
+      H8_STORE_BITS: ${{ matrix.store }}
+      H8_SET: ${{ matrix.set }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          repository: JesseBrown1980/P-NP
+          ref: f4c73fb630c38fc05628be2e6ff7a78643167867
+          path: upstream-pnp
+          persist-credentials: false
+          sparse-checkout: |
+            native/src/prism.rs
+            policy/PRISM_SOURCE_PIN.hbi
+          sparse-checkout-cone-mode: false
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          repository: JesseBrown1980/Quant-anything-0-loss
+          ref: e979ebe114f32c5b6ab9c2325e252c4b8ce28ddd
+          path: upstream-crown
+          persist-credentials: false
+          sparse-checkout: crown-codec/rust/variants/vc65.rs
+          sparse-checkout-cone-mode: false
+      - name: Pinned source and native integer build
+        run: |
+          set -euo pipefail
+          bash research/host8-rooms/build.sh
+          if [[ "$ARM" == cold ]]; then cp omega70 player; else cp omega70h8deep player; fi
+          grep -E '^const (TBITS|H8_BITS|H8_DEEP|H8_TABLE_ORDERS|H8_GC_MODE|H8_GC_DIV|H8_EVICT_ANY|H8_INHERIT|H8_KEEP|H8_GC_EVERY):' work/crown-disk-h8deep.rs
+      - name: Full enwik9 FREEZE (screening)
+        run: |
+          set -euo pipefail
+          curl -L --fail --retry 3 --max-time 1800 https://mattmahoney.net/dc/enwik9.zip -o enwik9.zip
+          echo '99cdb5ac84392252d3f0912ccedd195bc95bd80cbef3b0cdf2eee4ad9a3b7a51  enwik9.zip' | sha256sum -c -
+          unzip -p enwik9.zip enwik9 > enwik9
+          rm enwik9.zip
+          test "$(stat -c%s enwik9)" -eq 1000000000
+          echo '159b85351e5f76e60cbe32e04c677847a9ecba3adc79addab6f4c6c7aa3744bc  enwik9' | sha256sum -c -
+          CROWN_HISTORY="$PWD/history.tmp" CROWN_HISTORY_RING=16777216 /usr/bin/time -v -o freeze.time ./player encode enwik9 body.wire cold 1000000000
+          test ! -e history.tmp
+          wire=$(stat -c%s body.wire); px=$(xz -6 -c player | wc -c)
+          grep -E 'Elapsed|Maximum resident' freeze.time
+          printf 'SCREEN|arm=%s|wire=%s|player_xz=%s|wire_plus_player=%s|set=%s|deep=%s|store_bits=%s\n' "$ARM" "$wire" "$px" "$((wire + px))" "$H8_SET" "$H8_DEEP_ORDERS" "$H8_STORE_BITS"
