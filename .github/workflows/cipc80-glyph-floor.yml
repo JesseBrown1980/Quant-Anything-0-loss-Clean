@@ -33,7 +33,7 @@ jobs:
           set -euo pipefail
           rustup toolchain install 1.81.0 --profile minimal --component clippy
           src=research/omega-cipc80/glyph_floor.rs
-          rustup run 1.81.0 clippy-driver --edition=2021 -O -D warnings -A clippy::manual_div_ceil -F unsafe_code -F clippy::float_arithmetic -F clippy::float_cmp -F clippy::cast_precision_loss "$src" -o glyph-player
+          rustup run 1.81.0 clippy-driver --edition=2021 -O -D warnings -F unsafe_code -F clippy::float_arithmetic -F clippy::float_cmp -F clippy::cast_precision_loss "$src" -o glyph-player
           mkdir root oracle
           cp parent/keys/*.key oracle/
           (cd oracle; sha256sum *.key) > root/KEYS.sha256
@@ -87,7 +87,7 @@ jobs:
           (cd root; sha256sum KEYS.sha256 player.xz glyphs.tar.xz play.sh) > manifest
           mv manifest root/SHA256SUMS
           paid=$(find root -type f -printf '%s\n' | awk '{s+=$1}END{print s}')
-          printf 'GLYPH80_COST|raw_keys=27702|direct_xz=%s|glyph_xz=%s|paid_root=%s|scope=key_only\n' "$(stat -c%s control.tar.xz)" "$(stat -c%s root/glyphs.tar.xz)" "$paid" | tee root/COST.hbp
+          printf 'GLYPH80_COST|raw_keys=27702|direct_xz=%s|glyph_xz=%s|paid_root=%s|scope=key_only\n' "$(stat -c%s control.tar.xz)" "$(stat -c%s root/glyphs.tar.xz)" "$paid" | tee COST.hbp
       - uses: actions/upload-artifact@v4
         with:
           name: glyph80-paid-root
@@ -114,7 +114,7 @@ jobs:
           mv ../removed glyphs.tar.xz
           sha256sum -c SHA256SUMS
           mkdir ../result
-          cat COST.hbp
+          printf 'GLYPH80_PLAY_COST|paid_root=%s\n' "$(find . -type f -printf '%s\n' | awk '{s+=$1}END{print s}')"
           printf 'GLYPH80_ACCEPT|keys=9|bytes=27702|passes=270|vantage_votes=8100|missing_bank_rejected=1|status=PASS|scope=first_floor_deterministic_scorers|trained_gnn_fnn=NOT_RUN\n' | tee ../result/ACCEPT.hbp
       - uses: actions/upload-artifact@v4
         with:
