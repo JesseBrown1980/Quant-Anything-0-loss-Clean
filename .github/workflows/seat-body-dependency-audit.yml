@@ -1,0 +1,93 @@
+name: Cross-seat CIPC79 body dependency and redundant key audit
+on:
+  push:
+    branches: [research/seat-body-dependency-audit-20261208]
+    paths: ['.github/workflows/seat-body-dependency-audit.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  prepare:
+    runs-on: ubuntu-24.04
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - name: Authenticate accepted CIPC79 and CIPC80 roots
+        run: |
+          set -euo pipefail
+          gh run download 48026151566 -n inherit79-frozen-root -D root
+          gh run download 48026151566 -n inherit79-frozen-accept -D accepted79
+          gh run download 48033644583 -n glyph80-acceptance -D accepted80
+          grep -Fx 'INHERIT79_ACCEPT|mode=frozen|status=PASS|paid_bytes=7116993|wire_bytes=6227072|source_bytes=19131984|exact_child_keys=9|missing_bank_rejected=1|parent_swap_rejected=1|scope=related_wave_populations' accepted79/ACCEPT.hbp
+          grep -Fx 'GLYPH80_ACCEPT|keys=9|bytes=27702|passes=270|vantage_votes=8100|missing_bank_rejected=1|status=PASS|scope=first_floor_deterministic_scorers|trained_gnn_fnn=NOT_RUN' accepted80/ACCEPT.hbp
+          (cd root; sha256sum -c SHA256SUMS)
+          test "$(find root -type f -printf '%s\n' | awk '{s+=$1}END{print s}')" -eq 7116993
+          test "$(find root/keys -type f -printf '%s\n' | awk '{s+=$1}END{print s}')" -eq 27702
+      - name: Replace derived child keys by commitments, preserve original inverse
+        run: |
+          set -euo pipefail
+          (cd root/keys; sha256sum *.key) > root/CHILDREN.sha256
+          rm -r root/keys
+          python3 - <<'PY'
+          from pathlib import Path
+          p=Path("root/play.sh")
+          s=p.read_text()
+          edits=[
+              ('mkdir "$work/wire"', 'mkdir "$work/wire" "$work/keys"'),
+              ('"$work/seed" "$dest" "$work/key"\n    cmp "$work/key" "keys/g$gen-k$group.key"', '"$work/seed" "$dest" "$work/keys/g$gen-k$group.key"'),
+              ('cat "keys/g$gen-k0.key" "keys/g$gen-k1.key" "keys/g$gen-k2.key"', 'cat "$work/keys/g$gen-k0.key" "$work/keys/g$gen-k1.key" "$work/keys/g$gen-k2.key"'),
+              ('cmp "$work/lineage" LINEAGE.hbp', 'cmp "$work/lineage" LINEAGE.hbp\nchildren="$PWD/CHILDREN.sha256"\n(cd "$work/keys"; sha256sum -c "$children")'),
+          ]
+          for old,new in edits:
+              assert s.count(old)==1,old
+              s=s.replace(old,new)
+          p.write_text(s)
+          PY
+          rm root/SHA256SUMS
+          (cd root; find . -type f -print0 | sort -z | xargs -0 sha256sum) > manifest
+          mv manifest root/SHA256SUMS
+          paid=$(find root -type f -printf '%s\n' | awk '{s+=$1}END{print s}')
+          test "$paid" -lt 7116993
+          printf 'BODY_AUDIT_FREEZE|original_paid=7116993|candidate_paid=%s|saved=%s|wire_bytes=%s|raw_child_keys_retained=0\n' "$paid" "$((7116993-paid))" "$(stat -c%s root/wire.tar.xz)"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: seat-body-audit-root
+          path: root/
+          compression-level: 0
+  independent:
+    needs: prepare
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: seat-body-audit-root
+          path: root
+      - name: Independent offline playback and dependency ablations
+        working-directory: root
+        run: |
+          set -euo pipefail
+          sha256sum -c SHA256SUMS
+          test ! -e keys
+          paid=$(find . -type f -printf '%s\n' | awk '{s+=$1}END{print s}')
+          play() { sudo unshare --net -- setpriv --reuid="$(id -u)" --regid="$(id -g)" --init-groups env -i PATH=/usr/bin:/bin HOME="$PWD" bash play.sh "$1"; }
+          play ../restored
+          test "$(find ../restored -name '*.bin' -printf '%s\n' | awk '{s+=$1}END{print s}')" -eq 19131984
+          mv wire.tar.xz ../removed-wire
+          if play ../missing-wire; then exit 1; fi
+          mv ../removed-wire wire.tar.xz
+          mv initial.bank ../removed-bank
+          if play ../missing-bank; then exit 1; fi
+          mv ../removed-bank initial.bank
+          cp CHILDREN.sha256 ../original-children
+          sed -i '1s/^[0-9a-f]/z/' CHILDREN.sha256
+          if play ../bad-commitment; then exit 1; fi
+          mv ../original-children CHILDREN.sha256
+          sha256sum -c SHA256SUMS
+          mkdir ../result
+          printf 'BODY_AUDIT_ACCEPT|status=PASS|source_bytes=19131984|original_paid=7116993|candidate_paid=%s|saved=%s|wire_bytes=%s|raw_child_keys_retained=0|missing_wire_rejected=1|missing_bank_rejected=1|bad_commitment_rejected=1|standalone_key=NOT_ESTABLISHED\n' "$paid" "$((7116993-paid))" "$(stat -c%s wire.tar.xz)" | tee ../result/ACCEPT.hbp
+      - uses: actions/upload-artifact@v4
+        with:
+          name: seat-body-audit-acceptance
+          path: result/
