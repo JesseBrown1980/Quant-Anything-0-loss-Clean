@@ -1,0 +1,116 @@
+name: CIPC78 integrated original keys and Shadow Cats
+on:
+  push:
+    branches: [research/cipc68-glyph-floors-20261207]
+    paths: ['.github/workflows/cipc78-integrated.yml', 'research/omega-cipc78/**']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  freeze:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Authenticate accepted parent roots
+        run: |
+          set -euo pipefail
+          gh run download 47958061400 -n seed76-paid-root -D seed
+          gh run download 47958061400 -n seed76-acceptance -D seed-accept
+          gh run download 47958120893 -n shadow77-paid-root -D shadow
+          gh run download 47958120893 -n shadow77-acceptance -D shadow-accept
+          grep -Fx 'SEED76_ACCEPT|keys=9234|paid_bytes=3472640|source_bytes=6377328|exact_groups=3|missing_bank_rejected=1|standalone_seed=0|status=PASS' seed-accept/ACCEPT.hbp
+          grep -Fx 'SHADOW77_ACCEPT|groups=3|shadows=9|leaves=27|exact_law_packets=6|missing_leaf_rejected=1|status=PASS|scope=wave_only|full_wiki_bpc=NOT_MEASURED' shadow-accept/ACCEPT.hbp
+          (cd seed; sha256sum -c SHA256SUMS)
+          (cd shadow; sha256sum -c ROOT.sha256)
+          cmp seed/law-player.xz shadow/law-player.xz
+      - name: Freeze matched paid packages without duplicate banks
+        run: |
+          set -euo pipefail
+          bash research/omega-cipc78/assemble.sh freeze seed shadow direct direct
+          bash research/omega-cipc78/assemble.sh freeze seed shadow routed shadow
+          # Retain only keys, packed bank, players, manifest and script in each paid root.
+          test "$(find routed/bank -type f | wc -l)" -eq 3
+          test "$(find direct/bank -type f | wc -l)" -eq 3
+          test "$(find routed -name '*.law' | wc -l)" -eq 0
+      - uses: actions/upload-artifact@v4
+        with:
+          name: integrate78-direct-root
+          path: direct/
+          compression-level: 0
+      - uses: actions/upload-artifact@v4
+        with:
+          name: integrate78-shadow-root
+          path: routed/
+          compression-level: 0
+  play:
+    needs: freeze
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    strategy:
+      matrix:
+        mode: [direct, shadow]
+    env:
+      MODE: ${{ matrix.mode }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: integrate78-${{ matrix.mode }}-root
+          path: root
+      - name: Independent key-bound offline playback and rejection controls
+        working-directory: root
+        run: |
+          set -euo pipefail
+          sha256sum -c SHA256SUMS
+          paid=$(find . -type f -printf '%s\n' | awk '{s+=$1}END{print s}')
+          bank=$(find bank -type f -printf '%s\n' | awk '{s+=$1}END{print s}')
+          mkdir ../result
+          play() { sudo unshare --net -- setpriv --reuid="$(id -u)" --regid="$(id -g)" --init-groups env -i PATH=/usr/bin:/bin HOME="$PWD" bash play.sh play "$1"; }
+          play ../restored
+          test "$(find ../restored -name '*.bin' -printf '%s\n' | awk '{s+=$1}END{print s}')" -eq 6377328
+          id=$(sha256sum keys/0.key | cut -d' ' -f1)
+          mv "bank/$id.tar.xz" ../missing
+          if play ../negative-missing; then exit 1; fi
+          mv ../missing "bank/$id.tar.xz"
+          cp keys/0.key ../saved.key
+          cp keys/1.key keys/0.key
+          if play ../negative-swapped; then exit 1; fi
+          mv ../saved.key keys/0.key
+          sha256sum -c SHA256SUMS
+          printf 'INTEGRATE78_ACCEPT|mode=%s|status=PASS|keys=9234|source_bytes=6377328|paid_bytes=%s|bank_bytes=%s|exact_groups=3|missing_bank_rejected=1|swapped_key_rejected=1|standalone_seed=0\n' "$MODE" "$paid" "$bank" | tee ../result/ACCEPT.hbp
+      - uses: actions/upload-artifact@v4
+        with:
+          name: integrate78-${{ matrix.mode }}-accept
+          path: result/
+  compare:
+    needs: play
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: integrate78-*-accept
+          path: accepted
+      - name: Compare all-in costs and admit only a verified improvement
+        run: |
+          set -euo pipefail
+          mkdir result
+          for m in direct shadow; do
+            line=$(cat "accepted/integrate78-$m-accept/ACCEPT.hbp")
+            [[ "$line" == "INTEGRATE78_ACCEPT|mode=$m|status=PASS|"* ]]
+            printf '%s\n' "$line"
+          done
+          direct=$(sed -n 's/.*|paid_bytes=\([0-9]*\)|.*/\1/p' accepted/integrate78-direct-accept/ACCEPT.hbp)
+          shadow=$(sed -n 's/.*|paid_bytes=\([0-9]*\)|.*/\1/p' accepted/integrate78-shadow-accept/ACCEPT.hbp)
+          winner=direct
+          if (( shadow < direct )); then winner=shadow; fi
+          printf 'INTEGRATE78_COMPARE|direct=%s|shadow=%s|delta=%s|previous_seed76=3472640|winner=%s|scope=certified_wave\n' "$direct" "$shadow" "$((shadow-direct))" "$winner" | tee result/COMPARE.hbp
+      - uses: actions/upload-artifact@v4
+        with:
+          name: integrate78-comparison
+          path: result/
