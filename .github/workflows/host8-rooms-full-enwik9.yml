@@ -1,0 +1,158 @@
+name: Host 8 stubbed rooms full enwik9
+# Host 8 room arm (research/host8-rooms): engine context orders 2-10 live in a 33,554,432-room Host 8 store
+# (HEB-C virtual address ordinal*1,000,003 mod 23e9, stubs opened on first use, GC every 2,000 bytes keeping
+# rooms seen >=3 times, two-thirds occupancy rule) plus two room lanes (last 12 bytes, last three words).
+# Rooms are rebuilt by PLAY from decoded bytes only. Arm "cold" is the unchanged engine, same build and settings.
+# Local preflight (2026-12-08, Rust 1.97, exact round trips): enwik9 first 4,194,304 B -> cold 931,161 B, host8 926,161 B
+# (-0.54%); held-out 95,823,079 B Wikipedia sample -> cold 18,337,357 B, host8 18,205,343 B (-0.72%).
+on:
+  push:
+    branches: [research/host8-rooms-20261208]
+    paths: ['.github/workflows/host8-rooms-full-enwik9.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  freeze:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 350
+    strategy:
+      fail-fast: false
+      matrix:
+        arm: [cold, host8]
+    env:
+      ARM: ${{ matrix.arm }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          repository: JesseBrown1980/P-NP
+          ref: f4c73fb630c38fc05628be2e6ff7a78643167867
+          path: upstream-pnp
+          persist-credentials: false
+          sparse-checkout: |
+            native/src/prism.rs
+            policy/PRISM_SOURCE_PIN.hbi
+          sparse-checkout-cone-mode: false
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          repository: JesseBrown1980/Quant-anything-0-loss
+          ref: e979ebe114f32c5b6ab9c2325e252c4b8ce28ddd
+          path: upstream-crown
+          persist-credentials: false
+          sparse-checkout: crown-codec/rust/variants/vc65.rs
+          sparse-checkout-cone-mode: false
+      - name: Pinned source and native integer build
+        run: |
+          set -euo pipefail
+          bash research/host8-rooms/build.sh
+          if [[ "$ARM" == host8 ]]; then cp omega70h8deep player; else cp omega70 player; fi
+      - name: Full source FREEZE with paid player and prefilter
+        run: |
+          set -euo pipefail
+          curl -L --fail --retry 3 --max-time 1800 https://mattmahoney.net/dc/enwik9.zip -o enwik9.zip
+          echo '99cdb5ac84392252d3f0912ccedd195bc95bd80cbef3b0cdf2eee4ad9a3b7a51  enwik9.zip' | sha256sum -c -
+          unzip -p enwik9.zip enwik9 > enwik9
+          rm enwik9.zip
+          test "$(stat -c%s enwik9)" -eq 1000000000
+          echo '159b85351e5f76e60cbe32e04c677847a9ecba3adc79addab6f4c6c7aa3744bc  enwik9' | sha256sum -c -
+          mkdir root receipts
+          CROWN_HISTORY="$PWD/history.tmp" CROWN_HISTORY_RING=16777216 /usr/bin/time -v -o receipts/FREEZE.time ./player encode enwik9 root/body.wire cold 1000000000 | tee receipts/ENCODE.hbp
+          test ! -e history.tmp
+          rm enwik9
+          xz -6 -c player > root/player.xz
+          cat > root/play.sh <<'SH'
+          #!/bin/bash
+          set -euo pipefail
+          w=$(mktemp -d)
+          trap 'rm -rf "$w"' EXIT
+          xz -dc player.xz > "$w/player"
+          chmod 700 "$w/player"
+          CROWN_HISTORY="$w/history" CROWN_HISTORY_RING=16777216 "$w/player" decode "$PWD/body.wire" "$1" cold 1000000000
+          test ! -e "$w/history"
+          test "$(stat -c%s "$1")" -eq 1000000000
+          echo "159b85351e5f76e60cbe32e04c677847a9ecba3adc79addab6f4c6c7aa3744bc  $1" | sha256sum -c -
+          SH
+          (cd root; sha256sum * > SHA256SUMS)
+          paid=0
+          for f in root/*; do paid=$((paid+$(stat -c%s "$f"))); done
+          printf 'FREEZE|arm=%s|paid_bytes=%s|bpc_numerator=%s|bpc_denominator=1000000000|scope=FULL_ENWIK9\n' "$ARM" "$paid" "$((8*paid))" | tee receipts/FREEZE.hbp
+      - uses: actions/upload-artifact@v4
+        with:
+          name: host8-root-${{ matrix.arm }}
+          path: root/
+          compression-level: 0
+          retention-days: 14
+      - uses: actions/upload-artifact@v4
+        with:
+          name: host8-freeze-${{ matrix.arm }}
+          path: receipts/
+  play:
+    needs: freeze
+    if: always() && !cancelled()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 350
+    strategy:
+      fail-fast: false
+      matrix:
+        arm: [cold, host8]
+    env:
+      ARM: ${{ matrix.arm }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: host8-root-${{ matrix.arm }}
+          path: root
+      - name: Independently verify paid root with network isolated
+        working-directory: root
+        run: |
+          set -euo pipefail
+          sha256sum -c SHA256SUMS
+          paid=0
+          for f in *; do paid=$((paid+$(stat -c%s "$f"))); done
+          mkdir ../verified
+          sudo unshare --net -- setpriv --reuid="$(id -u)" --regid="$(id -g)" --init-groups env -i PATH=/usr/bin:/bin HOME="$PWD" /usr/bin/time -v -o ../verified/PLAY.time bash play.sh restored.bin | tee ../verified/PLAY.hbp
+          test "$(stat -c%s restored.bin)" -eq 1000000000
+          echo '159b85351e5f76e60cbe32e04c677847a9ecba3adc79addab6f4c6c7aa3744bc  restored.bin' | sha256sum -c -
+          rm restored.bin
+          printf 'PASS|arm=%s|source_bytes=1000000000|paid_bytes=%s|bpc_numerator=%s|bpc_denominator=1000000000|baseline_bytes=170647184|delta_bytes=%s|sha256=159b85351e5f76e60cbe32e04c677847a9ecba3adc79addab6f4c6c7aa3744bc\n' "$ARM" "$paid" "$((8*paid))" "$((paid-170647184))" | tee ../verified/RESULT.hbp
+      - uses: actions/upload-artifact@v4
+        with:
+          name: host8-verified-${{ matrix.arm }}
+          path: verified/
+  compare:
+    needs: play
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: host8-verified-*
+          path: verified
+      - name: Compare the Host 8 room arm against the unchanged engine
+        run: |
+          set -euo pipefail
+          mkdir result
+          python3 - <<'PY'
+          import pathlib
+          rows = {}
+          for p in pathlib.Path('verified').glob('*/RESULT.hbp'):
+              line = p.read_text().strip()
+              assert line.startswith('PASS|')
+              r = dict(x.split('=', 1) for x in line.split('|')[1:])
+              assert r['source_bytes'] == '1000000000'
+              assert r['sha256'] == '159b85351e5f76e60cbe32e04c677847a9ecba3adc79addab6f4c6c7aa3744bc'
+              assert int(r['bpc_numerator']) == 8 * int(r['paid_bytes'])
+              rows[r['arm']] = (int(r['paid_bytes']), line)
+          assert set(rows) == {'cold', 'host8'}
+          c, g = rows['cold'][0], rows['host8'][0]
+          report = '\n'.join(v[1] for v in rows.values())
+          report += f"\nHOST8_ROOMS|host8_minus_cold_bytes={g - c}|winner={'host8' if g < c else 'cold'}|baseline_bytes=170647184\n"
+          pathlib.Path('result/RESULT.hbp').write_text(report)
+          print(report)
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: host8-comparison
+          path: result/
