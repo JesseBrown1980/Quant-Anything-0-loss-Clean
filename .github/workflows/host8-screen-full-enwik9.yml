@@ -28,6 +28,9 @@ jobs:
           - {arm: big-gc16, deep: '9', store: '26', set: 'H8_GC_DIV=8192'}
           - {arm: deep5-gc16, deep: '5', store: '25', set: 'H8_GC_DIV=8192'}
           - {arm: inherit-gc16, deep: '9', store: '25', set: 'H8_GC_DIV=8192,H8_INHERIT=true'}
+          - {arm: nogc-deep5, deep: '5', store: '25', set: 'H8_GC_MODE=0,H8_EVICT_ANY=true'}
+          - {arm: nogc-big, deep: '9', store: '26', set: 'H8_GC_MODE=0,H8_EVICT_ANY=true'}
+          - {arm: nogc-b8, deep: '9', store: '25', set: 'H8_GC_MODE=0,H8_EVICT_ANY=true,H8_BUCKET=8'}
     env:
       ARM: ${{ matrix.arm }}
       H8_DEEP_ORDERS: ${{ matrix.deep }}

@@ -130,6 +130,46 @@ gained only -0.13% even on its first 100 MiB), so fixes are screened on the real
 big, big-gc16, deep5-gc16, inherit-gc16). New switches in `host8_rooms.rs` (defaults reproduce the pushed engine
 byte for byte): `H8_GC_DIV`, `H8_GC_MODE`, `H8_FULL_NUM/DEN`, `H8_EVICT_ANY`, `H8_INHERIT`.
 
+## Fix screening on full enwik9 (runs 48148352950 and 48149152496, 2026-12-08)
+
+`.github/workflows/host8-screen-full-enwik9.yml`: full enwik9 encode per variant on its own runner (pinned Rust 1.81),
+no PLAY. Ranked by wire + xz-packed player against the unchanged engine in the same screen.
+
+| Variant (`H8_SET`, store bits, deep orders) | Wire + player | vs cold | Peak RSS | Encode |
+|---|---:|---:|---:|---:|
+| cold (unchanged engine) | 170,647,626 | | 2.43 GB | 2:12:17 |
+| **nogc**: `H8_GC_MODE=0,H8_EVICT_ANY=true`, 25, 9 | **168,010,887** | **-1.55%** | 2.45 GB | 1:53:16 |
+| deep5-gc16: `H8_GC_DIV=8192`, 25, 5 | 168,914,697 | -1.02% | 3.19 GB | 2:02:27 |
+| big-gc16: `H8_GC_DIV=8192`, 26, 9 | 169,007,695 | -0.96% | 4.13 GB | 2:00:13 |
+| big: defaults, 26, 9 | 169,369,251 | -0.75% | 4.13 GB | 2:06:57 |
+| age16: `H8_GC_MODE=2,H8_EVICT_ANY=true,H8_GC_DIV=8192`, 25, 9 | 169,476,436 | -0.69% | 2.45 GB | 1:51:32 |
+| gc16: `H8_GC_DIV=8192`, 25, 9 | 169,963,202 | -0.40% | 2.45 GB | 1:39:35 |
+| gc4: `H8_GC_DIV=2048`, 25, 9 | 172,216,450 | +0.92% | 2.45 GB | 1:57:05 |
+| inherit-gc16: `H8_GC_DIV=8192,H8_INHERIT=true`, 25, 9 | 173,804,402 | +1.85% | 2.45 GB | 1:52:04 |
+
+Segment change vs cold per 100 MiB (STREAM_CHECKPOINT emitted bytes):
+```
+MiB in   cold seg          nogc  deep5-gc16    big-gc16        gc16   (segment change vs cold)
+   100 21,005,899       -1.51%      -1.35%      -1.49%      -1.09%
+   200 20,373,605       -1.62%      -1.29%      -1.20%      -0.78%
+   300 19,649,191       -1.60%      -1.16%      -0.99%      -0.55%
+   400 19,359,478       -1.61%      -1.17%      -0.95%      -0.53%
+   500 11,219,835       -2.02%      -1.89%      -2.08%      -1.43%
+   600 12,235,778       -1.04%      -0.03%      -0.65%      +0.79%
+   700 19,439,896       -1.43%      -0.58%      -0.52%      +0.17%
+   800 18,725,930       -1.55%      -0.96%      -0.73%      -0.21%
+   900 17,745,521       -1.61%      -0.80%      -0.55%      -0.05%
+  1000 10,143,092       -1.56%      -0.84%      -0.56%      -0.10%
+```
+What was wrong: the collection passes. Every 2,000 bytes they emptied rooms seen fewer than three times and halved
+the counts of the rest, so contexts that recur less often than every few hundred KB were forgotten and the
+two-thirds rule left a third of the store empty. With collection off and full buckets handing their least-seen room
+to the new context (the store stays 100% occupied, nothing refused), the same 33.5M-room store beats the engine's
+untagged tables in every segment. Inheriting old odds is clearly harmful. The no-collection engine round-trips the
+4 MB enwik9 prefix exactly locally; its full acceptance run (isolated PLAY) is `host8-rooms-full-enwik9.yml` with
+`H8_SET=H8_GC_MODE=0,H8_EVICT_ANY=true`. Combination screen in the same push: nogc-deep5, nogc-big, nogc-b8
+(`H8_BUCKET=8`).
+
 ## Full enwik9
 
 `.github/workflows/host8-rooms-full-enwik9.yml` runs `cold` and `host8` with the pinned Rust 1.81 build, the
