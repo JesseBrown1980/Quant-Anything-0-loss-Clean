@@ -1,0 +1,127 @@
+name: CIPC76 original three-key Freeze and Play
+on:
+  push:
+    branches: [research/cipc68-glyph-floors-20261207]
+    paths: ['.github/workflows/cipc76-original-seeds.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  freeze:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          repository: JesseBrown1980/ASOLARIA-UNIVERSE-SIMULATOR-with-gravity-light-time-space-color-rime-winding-drills
+          ref: 3f9f42dab6247c40b30921b253e3f73c9e942ca5
+          path: asolaria
+          persist-credentials: false
+          sparse-checkout: crates/asolaria-tribit
+          sparse-checkout-cone-mode: false
+      - name: Recover unchanged native 3078-byte seed generator
+        run: |
+          set -euo pipefail
+          test "$(git hash-object asolaria/crates/asolaria-tribit/src/lib.rs)" = a69e68f060c0d7378e66da924ccfe4f6eab7181f
+          test "$(git hash-object asolaria/crates/asolaria-tribit/src/bin/seed_file.rs)" = 515a8b9211bca148fffab2619d5c22ee0caf4cf8
+          rustup toolchain install 1.81.0 --profile minimal --component clippy
+          cd asolaria/crates/asolaria-tribit
+          cargo +1.81.0 test --offline
+          cargo +1.81.0 clippy --offline --all-targets -- -D warnings -F unsafe_code -F clippy::float_arithmetic -F clippy::float_cmp -F clippy::cast_precision_loss
+          cargo +1.81.0 build --offline --release --bin asolaria-seed-file
+      - name: Authenticate certified wave-law payloads
+        run: |
+          set -euo pipefail
+          gh run download 47952115017 -n law75-candidate-root -D laws
+          gh run download 47952115017 -n law75-accepted-bank -D accepted
+          gh run download 47952115017 -n law75-oracle -D oracle
+          grep -Fx 'LAW75_ACCEPT|scope=wave_only|populations=4|replayed=24|admitted=6|status=PASS|byte_predictor_transfer=NOT_TESTED' accepted/ACCEPT.hbp
+          cmp laws/ROOT.sha256 accepted/ROOT.sha256
+          (cd laws; sha256sum -c ROOT.sha256)
+          (cd oracle; sha256sum -c EXPECTED.sha256)
+      - name: Freeze three original keys with addressed law and residual bank
+        run: |
+          set -euo pipefail
+          mkdir -p root/keys root/bank
+          seed="$PWD/asolaria/crates/asolaria-tribit/target/release/asolaria-seed-file"
+          chmod 700 laws/player
+          xz -6 -c "$seed" > root/seed-player.xz
+          xz -6 -c laws/player > root/law-player.xz
+          for group in 0 1 2; do
+            a=$((2*group)); b=$((a+1))
+            cat "oracle/original-$a.expected" "oracle/original-$b.expected" > group.bin
+            "$seed" group.bin "root/keys/$group.key"
+            test "$(stat -c%s "root/keys/$group.key")" -eq 3078
+            id=$(sha256sum "root/keys/$group.key" | cut -d' ' -f1)
+            mkdir "root/bank/$id"
+            cp "laws/original-$a.law" "root/bank/$id/signed.law"
+            cp "laws/original-$b.law" "root/bank/$id/absolute.law"
+            printf '%s  %s\n' "$(sha256sum group.bin | cut -d' ' -f1)" "$group.bin" >> root/EXPECTED.sha256
+            rm group.bin
+          done
+          cat > root/play.sh <<'SH'
+          #!/bin/bash
+          set -euo pipefail
+          out="$1"
+          work=$(mktemp -d)
+          trap 'rm -rf "$work"' EXIT
+          xz -dc seed-player.xz > "$work/seed"
+          xz -dc law-player.xz > "$work/law"
+          chmod 700 "$work/seed" "$work/law"
+          mkdir -p "$out"
+          for group in 0 1 2; do
+            key="keys/$group.key"
+            test "$(stat -c%s "$key")" -eq 3078
+            id=$(sha256sum "$key" | cut -d' ' -f1)
+            test -d "bank/$id"
+            "$work/law" play "bank/$id/signed.law" "$work/a"
+            "$work/law" play "bank/$id/absolute.law" "$work/b"
+            cat "$work/a" "$work/b" > "$out/$group.bin"
+            test "$(stat -c%s "$out/$group.bin")" -eq 2125776
+            "$work/seed" "$out/$group.bin" "$work/replayed.key"
+            cmp "$key" "$work/replayed.key"
+          done
+          (cd "$out"; sha256sum -c "$OLDPWD/EXPECTED.sha256")
+          SH
+          (cd root; find keys bank -type f -print0 | sort -z | xargs -0 sha256sum; sha256sum seed-player.xz law-player.xz play.sh EXPECTED.sha256) > manifest
+          mv manifest root/SHA256SUMS
+          keys=$(find root/keys -type f -printf '%s\n' | awk '{s+=$1}END{print s}')
+          bank=$(find root/bank -type f -printf '%s\n' | awk '{s+=$1}END{print s}')
+          paid=$(find root -type f -printf '%s\n' | awk '{s+=$1}END{print s}')
+          printf 'SEED76_FREEZE|keys=%s|bank=%s|paid=%s|source_bytes=6377328|scope=certified_wave|seed_only=0\n' "$keys" "$bank" "$paid"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: seed76-paid-root
+          path: root/
+          compression-level: 0
+  play:
+    needs: freeze
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: seed76-paid-root
+          path: root
+      - name: Independent offline three-key replay and missing-bank control
+        working-directory: root
+        run: |
+          set -euo pipefail
+          sha256sum -c SHA256SUMS
+          paid=$(find . -type f -printf '%s\n' | awk '{s+=$1}END{print s}')
+          mkdir ../result
+          sudo unshare --net -- setpriv --reuid="$(id -u)" --regid="$(id -g)" --init-groups env -i PATH=/usr/bin:/bin HOME="$PWD" bash play.sh ../restored | tee ../result/PLAY.hbp
+          id=$(sha256sum keys/0.key | cut -d' ' -f1)
+          mv "bank/$id" ../removed
+          if sudo unshare --net -- setpriv --reuid="$(id -u)" --regid="$(id -g)" --init-groups env -i PATH=/usr/bin:/bin HOME="$PWD" bash play.sh ../negative; then exit 1; fi
+          mv ../removed "bank/$id"
+          sha256sum -c SHA256SUMS
+          printf 'SEED76_ACCEPT|keys=9234|paid_bytes=%s|source_bytes=6377328|exact_groups=3|missing_bank_rejected=1|standalone_seed=0|status=PASS\n' "$paid" | tee ../result/ACCEPT.hbp
+      - uses: actions/upload-artifact@v4
+        with:
+          name: seed76-acceptance
+          path: result/
