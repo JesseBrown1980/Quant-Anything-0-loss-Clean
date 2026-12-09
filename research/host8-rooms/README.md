@@ -130,6 +130,34 @@ gained only -0.13% even on its first 100 MiB), so fixes are screened on the real
 big, big-gc16, deep5-gc16, inherit-gc16). New switches in `host8_rooms.rs` (defaults reproduce the pushed engine
 byte for byte): `H8_GC_DIV`, `H8_GC_MODE`, `H8_FULL_NUM/DEN`, `H8_EVICT_ANY`, `H8_INHERIT`.
 
+## Accepted on full enwik9: no collection passes, -1.55% (run 48175105899, 2026-12-09)
+
+`host8-rooms-full-enwik9.yml` with `H8_SET=H8_GC_MODE=0,H8_EVICT_ANY=true`, 2^25 rooms, context orders 2-10 in rooms.
+Pinned Rust 1.81, network-isolated PLAY, every root byte counted. Both arms restored enwik9 exactly
+(SHA-256 159b8535...44bc).
+
+| Full enwik9 | Paid bytes | BPC | vs Crown baseline |
+|---|---:|---:|---:|
+| Crown baseline (0-loss-testbed run 47604677831) | 170,647,184 | 1.365177 | |
+| `cold` (unchanged engine) | 170,648,242 | 1.365186 | +1,058 |
+| **`host8`, no collection passes** | **168,011,503** | **1.344092** | **-2,635,681 (-1.54%)** |
+| host8 - cold | -2,636,739 (-1.55%) | | |
+
+Room meter (identical in FREEZE and PLAY): all 33,554,432 rooms live, 16.89 B hits, 5.11 B opened from stubs,
+5.08 B least-seen evictions, 0 refused, 0 collection passes. FREEZE 2 h 18 m, PLAY 1 h 49 m (cold: 2 h 16 m, 2 h 01 m).
+
+### Combination screen (run 48175105900, encode only, wire + packed player)
+
+| Variant | Wire + player | vs no-collection 168,010,887 | vs cold 170,647,626 | Peak RSS | Encode |
+|---|---:|---:|---:|---:|---:|
+| **nogc-big**: 2^26 rooms | **165,418,301** | **-1.54%** | **-3.07%** | 4.34 GB | 2:06:19 |
+| nogc-deep5: rooms for orders 6-10 only | 167,216,496 | -0.47% | -2.01% | 3.34 GB | 2:27:33 |
+| nogc-b8: 8-room buckets | 167,628,571 | -0.23% | -1.77% | 2.57 GB | 2:05:34 |
+
+Next (pushed together): acceptance run of nogc-big (`H8_STORE_BITS=26`), and a screen of stacked combinations:
+nogc-big-deep5, nogc-big-b8, nogc-huge (2^27 rooms, about 8.4 GB, under the Hutter Prize 10 GB limit),
+nogc-big-deep5-b8.
+
 ## Fix screening on full enwik9 (runs 48148352950 and 48149152496, 2026-12-08)
 
 `.github/workflows/host8-screen-full-enwik9.yml`: full enwik9 encode per variant on its own runner (pinned Rust 1.81),

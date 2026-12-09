@@ -22,11 +22,12 @@ jobs:
         arm: [cold, host8]
     env:
       ARM: ${{ matrix.arm }}
-      # Screening winner (run 48148352950, full enwik9 encode): no collection passes, a full bucket gives its
-      # least-seen room to the new context. 168,010,887 B wire+player vs cold 170,647,626 B (-1.55%).
+      # Accepted 2026-12-09 (run 48175105899): no collection passes, least-seen eviction, 2^25 rooms ->
+      # 168,011,503 paid B vs cold 170,648,242 (-1.55%), exact restore. Now testing the double store (2^26 rooms),
+      # screened at 165,418,301 B wire+player (run 48175105900, -1.54% vs the 2^25 store). The cold arm ignores these.
       H8_SET: ${{ matrix.arm == 'host8' && 'H8_GC_MODE=0,H8_EVICT_ANY=true' || '' }}
       H8_DEEP_ORDERS: '9'
-      H8_STORE_BITS: '25'
+      H8_STORE_BITS: '26'
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
