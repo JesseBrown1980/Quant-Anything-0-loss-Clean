@@ -130,6 +130,25 @@ gained only -0.13% even on its first 100 MiB), so fixes are screened on the real
 big, big-gc16, deep5-gc16, inherit-gc16). New switches in `host8_rooms.rs` (defaults reproduce the pushed engine
 byte for byte): `H8_GC_DIV`, `H8_GC_MODE`, `H8_FULL_NUM/DEN`, `H8_EVICT_ANY`, `H8_INHERIT`.
 
+## Mixer C: confidence-selected weights (2026-12-09, screening)
+
+`H8_MIXC=true` adds one more weight set to the engine's single-layer mixer, chosen by the bit position, the highest
+context order whose current node has been seen at least twice (from the rooms' counts) and the match-length bucket
+(8 x 44 rows). It starts at zero weight and learns with shift `H8_MIXC_SHIFT`. Off by default; the default build is
+byte-identical to the pushed engine.
+
+Local, first 4,194,304 bytes of enwik9, no-collection rooms at 2^25 (exact round trip for shift 15):
+
+| Variant | Wire bytes | vs control 931,161 |
+|---|---:|---:|
+| no collection (`H8_GC_MODE=0,H8_EVICT_ANY=true`) | 926,096 | -0.54% |
+| + mixer C, shift 14 | 922,432 | -0.94% |
+| + mixer C, shift 15 | 919,817 | -1.22% |
+| **+ mixer C, shift 16** | **918,912** | **-1.32%** |
+| + mixer C, shift 17 | 919,287 | -1.28% |
+
+Screening on full enwik9 against nogc-huge-b8 (162,685,906 B): arms huge-b8-mixc16 and huge-b8-mixc17.
+
 ## Accepted on full enwik9: 2^27 rooms, -4.49% (run 48255729486, 2026-12-09)
 
 `H8_SET=H8_GC_MODE=0,H8_EVICT_ANY=true`, `H8_STORE_BITS=27` (134,217,728 rooms, 7.51 GiB = 8.06 GB peak, under

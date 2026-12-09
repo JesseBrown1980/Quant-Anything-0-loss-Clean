@@ -26,6 +26,11 @@ const H8_FULL_DEN: usize = 3;
 const H8_EVICT_ANY: bool = false;
 // Reopening an evicted room: false = blank odds, true = keep the previous odds and counts as a prior.
 const H8_INHERIT: bool = false;
+// Mixer C (confidence-selected weights): an extra weight set chosen by the bit position, the highest context order
+// whose current node has been seen at least twice, and the match-length bucket. Starts at zero weight.
+const H8_MIXC: bool = false;
+const H8_MIXC_PROF: usize = 11 * 4;
+const H8_MIXC_SHIFT: i32 = 15; // learning-rate shift for mixer C (engine mixer B uses 15, mixer A 14)
 const H8_LANES: usize = 2; // lane 0: last 12 bytes; lane 1: last three words
 const H8_ORDER: usize = 12;
 // Each lane feeds two mixer inputs: one for nodes seen at least H8_KEEP times, one for younger nodes.

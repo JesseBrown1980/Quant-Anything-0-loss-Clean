@@ -73,6 +73,26 @@ changes = [
     ("            self.mpos.insert(key, n);\n        }\n    }",
      "            self.mpos.insert(key, n);\n        }\n        self.h8.tick();\n    }"),
 ]
+changes += [
+    # Mixer C (H8_MIXC): fields, allocation, profile selection, dot product and update; inert when H8_MIXC is false
+    ("    h8: Host8Rooms, h8_ppwh: u64, h8_node: usize,\n}", "    h8: Host8Rooms, h8_ppwh: u64, h8_node: usize,\n    wc: Vec<i32>, wrowc: usize,\n}"),
+    ("            h8: Host8Rooms::new(), h8_ppwh: 0, h8_node: 0,\n        }", "            h8: Host8Rooms::new(), h8_ppwh: 0, h8_node: 0,\n            wc: vec![0i32; if H8_MIXC { b as usize * H8_MIXC_PROF * nin } else { 0 }], wrowc: 0,\n        }"),
+    ("        // fixed-point mixer\n",
+     "        if H8_MIXC {\n"
+     "            let mut top = 0usize;\n"
+     "            for o in 1..=k {\n"
+     "                let nn = if o <= H8_TABLE_ORDERS { self.tn[o - 1][self.idxs[o - 1]] } else { match self.h8.slot(H8_LANES + o - 1 - H8_TABLE_ORDERS) { Some(s) => self.h8.n[s * H8_NODES + self.h8_node], None => 0 } };\n"
+     "                if nn >= 2 { top = o; }\n"
+     "            }\n"
+     "            let mb = std::cmp::min(self.match_len, 15) / 4;\n"
+     "            self.wrowc = (j as usize * H8_MIXC_PROF + top * 4 + mb) * self.nin;\n"
+     "        }\n"
+     "        // fixed-point mixer\n"),
+    ("        let d = (dot >> 19) as i32;",
+     "        if H8_MIXC { for i in 0..self.nin { dot += 2 * self.wc[self.wrowc + i] as i64 * self.st[i] as i64; } }\n        let d = (dot >> 19) as i32;"),
+    ("            self.w2[self.wrow2b + i] += (self.st[i] * err) >> 15;\n        }\n",
+     "            self.w2[self.wrow2b + i] += (self.st[i] * err) >> 15;\n        }\n        if H8_MIXC { for i in 0..self.nin { self.wc[self.wrowc + i] += (self.st[i] * err) >> H8_MIXC_SHIFT; } }\n"),
+]
 for old, new in changes:
     assert src.count(old) == 1, old
     src = src.replace(old, new)

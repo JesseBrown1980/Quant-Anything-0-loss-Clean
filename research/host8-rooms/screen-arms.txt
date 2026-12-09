@@ -1,3 +1,2 @@
-nogc-huge-b8
-nogc-huge-deep5
-nogc-huge-deep5-b8
+huge-b8-mixc16
+huge-b8-mixc17
