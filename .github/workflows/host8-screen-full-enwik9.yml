@@ -12,7 +12,37 @@ on:
 permissions:
   contents: read
 jobs:
+  fetch:
+    # One verified enwik9.zip for every arm (parallel downloads from mattmahoney.net arrived corrupted in runs
+    # 48148352950 and 48217725206), cached across runs and handed to the arms as an artifact.
+    runs-on: ubuntu-24.04
+    steps:
+      - id: cache
+        uses: actions/cache@v4
+        with:
+          path: enwik9.zip
+          key: enwik9-zip-99cdb5ac84392252d3f0912ccedd195bc95bd80cbef3b0cdf2eee4ad9a3b7a51
+      - name: Download enwik9.zip on a cache miss
+        if: steps.cache.outputs.cache-hit != 'true'
+        run: |
+          set -euo pipefail
+          for attempt in 1 2 3 4 5 6; do
+            rm -f enwik9.zip
+            curl -L --fail --retry 5 --retry-all-errors --max-time 1800 https://mattmahoney.net/dc/enwik9.zip -o enwik9.zip || true
+            if echo '99cdb5ac84392252d3f0912ccedd195bc95bd80cbef3b0cdf2eee4ad9a3b7a51  enwik9.zip' | sha256sum -c -; then break; fi
+            if [[ $attempt == 6 ]]; then exit 1; fi
+            sleep $((attempt * 60))
+          done
+      - name: Verify enwik9.zip
+        run: echo '99cdb5ac84392252d3f0912ccedd195bc95bd80cbef3b0cdf2eee4ad9a3b7a51  enwik9.zip' | sha256sum -c -
+      - uses: actions/upload-artifact@v4
+        with:
+          name: enwik9-zip
+          path: enwik9.zip
+          compression-level: 0
+          retention-days: 3
   screen:
+    needs: fetch
     runs-on: ubuntu-24.04
     timeout-minutes: 350
     strategy:
@@ -35,6 +65,9 @@ jobs:
           - {arm: nogc-big-b8, deep: '9', store: '26', set: 'H8_GC_MODE=0,H8_EVICT_ANY=true,H8_BUCKET=8'}
           - {arm: nogc-huge, deep: '9', store: '27', set: 'H8_GC_MODE=0,H8_EVICT_ANY=true'}
           - {arm: nogc-big-deep5-b8, deep: '5', store: '26', set: 'H8_GC_MODE=0,H8_EVICT_ANY=true,H8_BUCKET=8'}
+          - {arm: nogc-huge-b8, deep: '9', store: '27', set: 'H8_GC_MODE=0,H8_EVICT_ANY=true,H8_BUCKET=8'}
+          - {arm: nogc-huge-deep5, deep: '5', store: '27', set: 'H8_GC_MODE=0,H8_EVICT_ANY=true'}
+          - {arm: nogc-huge-deep5-b8, deep: '5', store: '27', set: 'H8_GC_MODE=0,H8_EVICT_ANY=true,H8_BUCKET=8'}
     env:
       ARM: ${{ matrix.arm }}
       H8_DEEP_ORDERS: ${{ matrix.deep }}
@@ -76,17 +109,15 @@ jobs:
           bash research/host8-rooms/build.sh
           if [[ "$ARM" == cold ]]; then cp omega70 player; else cp omega70h8deep player; fi
           grep -E '^const (TBITS|H8_BITS|H8_DEEP|H8_TABLE_ORDERS|H8_GC_MODE|H8_GC_DIV|H8_EVICT_ANY|H8_INHERIT|H8_KEEP|H8_GC_EVERY):' work/crown-disk-h8deep.rs
+      - uses: actions/download-artifact@v4
+        if: env.H8_SKIP != '1'
+        with:
+          name: enwik9-zip
       - name: Full enwik9 FREEZE (screening)
         if: env.H8_SKIP != '1'
         run: |
           set -euo pipefail
-          for attempt in 1 2 3 4; do
-            rm -f enwik9.zip
-            curl -L --fail --retry 5 --retry-all-errors --max-time 1800 https://mattmahoney.net/dc/enwik9.zip -o enwik9.zip || true
-            if echo '99cdb5ac84392252d3f0912ccedd195bc95bd80cbef3b0cdf2eee4ad9a3b7a51  enwik9.zip' | sha256sum -c -; then break; fi
-            if [[ $attempt == 4 ]]; then exit 1; fi
-            sleep $((attempt * 60))
-          done
+          echo '99cdb5ac84392252d3f0912ccedd195bc95bd80cbef3b0cdf2eee4ad9a3b7a51  enwik9.zip' | sha256sum -c -
           unzip -p enwik9.zip enwik9 > enwik9
           rm enwik9.zip
           test "$(stat -c%s enwik9)" -eq 1000000000

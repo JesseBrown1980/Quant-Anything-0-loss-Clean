@@ -130,6 +130,33 @@ gained only -0.13% even on its first 100 MiB), so fixes are screened on the real
 big, big-gc16, deep5-gc16, inherit-gc16). New switches in `host8_rooms.rs` (defaults reproduce the pushed engine
 byte for byte): `H8_GC_DIV`, `H8_GC_MODE`, `H8_FULL_NUM/DEN`, `H8_EVICT_ANY`, `H8_INHERIT`.
 
+## Accepted on full enwik9: double store, -3.06% (run 48217725261, 2026-12-09)
+
+Same engine and settings as below with 2^26 rooms (`H8_STORE_BITS=26`). Both arms restored enwik9 exactly in the
+network-isolated PLAY.
+
+| Full enwik9 | Paid bytes | BPC | vs Crown baseline 170,647,184 |
+|---|---:|---:|---:|
+| `cold` (unchanged engine) | 170,648,242 | 1.365186 | +1,058 |
+| `host8`, 2^25 rooms (run 48175105899) | 168,011,503 | 1.344092 | -2,635,681 (-1.54%) |
+| **`host8`, 2^26 rooms** | **165,418,917** | **1.323351** | **-5,228,267 (-3.06%)** |
+
+Room meter: all 67,108,864 rooms live, 17.57 B hits, 4.43 B opened, 4.37 B least-seen evictions, 0 refused.
+FREEZE 2 h 14 m, PLAY 1 h 58 m.
+
+### Stacked screen (run 48217725206, encode only, wire + packed player; peak RSS in GiB)
+
+| Variant | Wire + player | vs nogc-big 165,418,301 | Peak RSS | Encode |
+|---|---:|---:|---:|---:|
+| **nogc-huge**: 2^27 rooms | **162,981,701** | **-1.47%** | 7.51 (8.06 GB) | 2:08:03 |
+| nogc-big-deep5-b8 | 164,790,068 | -0.38% | 4.88 | 2:18:10 |
+| nogc-big-b8 | 165,052,524 | -0.22% | 4.13 | 2:03:49 |
+| nogc-big-deep5 | failed: four corrupted enwik9 downloads | | | |
+
+Next (pushed together): acceptance of 2^27 rooms (under the Hutter Prize 10 GB limit), and a screen of nogc-huge-b8,
+nogc-huge-deep5, nogc-huge-deep5-b8. The screen now downloads enwik9.zip once in a `fetch` job (cached, verified)
+and hands it to every arm.
+
 ## Accepted on full enwik9: no collection passes, -1.55% (run 48175105899, 2026-12-09)
 
 `host8-rooms-full-enwik9.yml` with `H8_SET=H8_GC_MODE=0,H8_EVICT_ANY=true`, 2^25 rooms, context orders 2-10 in rooms.
@@ -148,11 +175,11 @@ Room meter (identical in FREEZE and PLAY): all 33,554,432 rooms live, 16.89 B hi
 
 ### Combination screen (run 48175105900, encode only, wire + packed player)
 
-| Variant | Wire + player | vs no-collection 168,010,887 | vs cold 170,647,626 | Peak RSS | Encode |
+| Variant | Wire + player | vs no-collection 168,010,887 | vs cold 170,647,626 | Peak RSS (GiB) | Encode |
 |---|---:|---:|---:|---:|---:|
-| **nogc-big**: 2^26 rooms | **165,418,301** | **-1.54%** | **-3.07%** | 4.34 GB | 2:06:19 |
-| nogc-deep5: rooms for orders 6-10 only | 167,216,496 | -0.47% | -2.01% | 3.34 GB | 2:27:33 |
-| nogc-b8: 8-room buckets | 167,628,571 | -0.23% | -1.77% | 2.57 GB | 2:05:34 |
+| **nogc-big**: 2^26 rooms | **165,418,301** | **-1.54%** | **-3.07%** | 4.13 | 2:06:19 |
+| nogc-deep5: rooms for orders 6-10 only | 167,216,496 | -0.47% | -2.01% | 3.19 | 2:27:33 |
+| nogc-b8: 8-room buckets | 167,628,571 | -0.23% | -1.77% | 2.45 | 2:05:34 |
 
 Next (pushed together): acceptance run of nogc-big (`H8_STORE_BITS=26`), and a screen of stacked combinations:
 nogc-big-deep5, nogc-big-b8, nogc-huge (2^27 rooms, about 8.4 GB, under the Hutter Prize 10 GB limit),

@@ -22,12 +22,12 @@ jobs:
         arm: [cold, host8]
     env:
       ARM: ${{ matrix.arm }}
-      # Accepted 2026-12-09 (run 48175105899): no collection passes, least-seen eviction, 2^25 rooms ->
-      # 168,011,503 paid B vs cold 170,648,242 (-1.55%), exact restore. Now testing the double store (2^26 rooms),
-      # screened at 165,418,301 B wire+player (run 48175105900, -1.54% vs the 2^25 store). The cold arm ignores these.
+      # Accepted 2026-12-09: no collection passes, least-seen eviction. 2^25 rooms (run 48175105899) 168,011,503 paid B;
+      # 2^26 rooms (run 48217725261) 165,418,917 paid B (-3.06% vs cold 170,648,242). Now testing 2^27 rooms, screened
+      # at 162,981,701 B wire+player with 7.87 GB peak memory (run 48217725206). The cold arm ignores these.
       H8_SET: ${{ matrix.arm == 'host8' && 'H8_GC_MODE=0,H8_EVICT_ANY=true' || '' }}
       H8_DEEP_ORDERS: '9'
-      H8_STORE_BITS: '26'
+      H8_STORE_BITS: '27'
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:

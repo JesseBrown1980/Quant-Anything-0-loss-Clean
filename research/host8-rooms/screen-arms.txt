@@ -1,4 +1,3 @@
-nogc-big-deep5
-nogc-big-b8
-nogc-huge
-nogc-big-deep5-b8
+nogc-huge-b8
+nogc-huge-deep5
+nogc-huge-deep5-b8
