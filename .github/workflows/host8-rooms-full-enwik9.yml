@@ -23,9 +23,10 @@ jobs:
     env:
       ARM: ${{ matrix.arm }}
       # Accepted 2026-12-09: no collection passes, least-seen eviction. 2^25 rooms (run 48175105899) 168,011,503 paid B;
-      # 2^26 rooms (run 48217725261) 165,418,917 paid B (-3.06% vs cold 170,648,242). Now testing 2^27 rooms, screened
-      # at 162,981,701 B wire+player with 7.87 GB peak memory (run 48217725206). The cold arm ignores these.
-      H8_SET: ${{ matrix.arm == 'host8' && 'H8_GC_MODE=0,H8_EVICT_ANY=true' || '' }}
+      # 2^26 (run 48217725261) 165,418,917; 2^27 (run 48255729486) 162,982,317 (-4.49% vs cold 170,648,242).
+      # Now testing 2^27 rooms with 8-room buckets, screened at 162,685,906 B wire+player, 7.51 GiB peak
+      # (run 48255729477). The cold arm ignores these.
+      H8_SET: ${{ matrix.arm == 'host8' && 'H8_GC_MODE=0,H8_EVICT_ANY=true,H8_BUCKET=8' || '' }}
       H8_DEEP_ORDERS: '9'
       H8_STORE_BITS: '27'
     steps:

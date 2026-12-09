@@ -130,6 +130,36 @@ gained only -0.13% even on its first 100 MiB), so fixes are screened on the real
 big, big-gc16, deep5-gc16, inherit-gc16). New switches in `host8_rooms.rs` (defaults reproduce the pushed engine
 byte for byte): `H8_GC_DIV`, `H8_GC_MODE`, `H8_FULL_NUM/DEN`, `H8_EVICT_ANY`, `H8_INHERIT`.
 
+## Accepted on full enwik9: 2^27 rooms, -4.49% (run 48255729486, 2026-12-09)
+
+`H8_SET=H8_GC_MODE=0,H8_EVICT_ANY=true`, `H8_STORE_BITS=27` (134,217,728 rooms, 7.51 GiB = 8.06 GB peak, under
+the Hutter Prize 10 GB limit), context orders 2-10 in rooms. Pinned Rust 1.81, network-isolated PLAY, every root byte
+counted; both arms restored enwik9 exactly.
+
+| Full enwik9 | Paid bytes | BPC | vs Crown baseline 170,647,184 |
+|---|---:|---:|---:|
+| `cold` (unchanged engine) | 170,648,242 | 1.365186 | +1,058 |
+| `host8`, 2^25 rooms (run 48175105899) | 168,011,503 | 1.344092 | -2,635,681 (-1.54%) |
+| `host8`, 2^26 rooms (run 48217725261) | 165,418,917 | 1.323351 | -5,228,267 (-3.06%) |
+| **`host8`, 2^27 rooms** | **162,982,317** | **1.303859** | **-7,664,867 (-4.49%)** |
+
+Room meter: all 134,217,728 rooms live, 18.18 B hits, 3.82 B opened, 3.69 B least-seen evictions, 0 refused.
+FREEZE 2 h 03 m, PLAY 1 h 49 m (cold 1 h 37 m, 2 h 04 m).
+
+The room store is generated empty at the start of FREEZE and of PLAY and discarded when each ends. It is never
+part of the paid package (body.wire, player.xz, play.sh, SHA256SUMS); it costs memory and time only.
+
+### Stacked screen at 2^27 rooms (run 48255729477, wire + packed player)
+
+| Variant | Wire + player | vs nogc-huge 162,981,701 | Peak RSS |
+|---|---:|---:|---:|
+| **nogc-huge-b8**: 8-room buckets | **162,685,906** | **-0.18%** | 7.51 GiB |
+| nogc-huge-deep5-b8 | 162,741,127 | -0.15% | 8.25 GiB |
+| nogc-huge-deep5 | 162,973,772 | -0.005% | 8.25 GiB |
+
+Next: acceptance of nogc-huge-b8 (`H8_BUCKET=8`). Doubling the store again (2^28) would need about 15 GiB, over the
+10 GB limit, so further gains must come from the mixer and SSE stages.
+
 ## Accepted on full enwik9: double store, -3.06% (run 48217725261, 2026-12-09)
 
 Same engine and settings as below with 2^26 rooms (`H8_STORE_BITS=26`). Both arms restored enwik9 exactly in the
